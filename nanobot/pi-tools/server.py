@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""MCP "pi-tools": herramientas acotadas del servidor doméstico para nanobot.
+"""MCP "pi-tools": restricted home-server tools for nanobot.
 
-Corre como proceso hijo de nanobot (stdio) fuera del sandbox del shell, así el LLM
-nunca ve las credenciales. Casi todo es solo lectura; la única acción que cambia algo
-es pausar el bloqueo de Pi-hole (máximo 10 minutos) y reanudarlo.
+Runs as a child process of nanobot (stdio) outside the shell sandbox, so the LLM never sees the
+credentials. Almost everything is read-only; the only action that changes something is pausing
+Pi-hole blocking (10 minutes at most) and resuming it.
+The agent answers in the language of its workspace files, whatever the language here.
 """
 import json
 import os
@@ -17,8 +18,8 @@ from mcp.server.fastmcp import FastMCP
 
 PIHOLE = os.environ.get("PIHOLE_URL", "http://127.0.0.1:8089").rstrip("/") + "/api"
 PASSWORD = os.environ.get("PIHOLE_PASSWORD", "")
-# El proceso corre sin bus de systemd ni sudo (NoNewPrivileges), así que el estado de
-# los servicios se deduce mirando /proc: nombre de servicio -> texto que debe aparecer.
+# The process runs without the systemd bus or sudo (NoNewPrivileges), so service state is
+# inferred from /proc: service name -> text that must appear.
 SERVICES = {
     "pihole-FTL": "pihole-FTL",
     "unbound": "unbound",
@@ -44,7 +45,7 @@ def _auth() -> None:
 
 
 def _api(method: str, path: str, payload: dict | None = None) -> dict:
-    """Llamada a la API de Pi-hole; renueva la sesión si expiró."""
+    """Pi-hole API call; renews the session if it expired."""
     for attempt in (1, 2):
         if not _session["sid"] or time.time() - _session["at"] > 240:
             _auth()
@@ -82,7 +83,7 @@ def _running_services() -> dict:
                     cmdlines.append(f.read().replace(b"\0", b" ").decode(errors="ignore"))
             except OSError:
                 continue
-    return {name: ("activo" if any(pat in c for c in cmdlines) else "no encontrado")
+    return {name: ("active" if any(pat in c for c in cmdlines) else "not found")
             for name, pat in SERVICES.items()}
 
 
@@ -92,7 +93,7 @@ def _clamp(n: int, lo: int, hi: int) -> int:
 
 @mcp.tool()
 def pi_status() -> dict:
-    """Estado del Raspberry Pi: temperatura, RAM, disco, carga, uptime y servicios."""
+    """Raspberry Pi status: temperature, RAM, disk, load, uptime and services."""
     temp = None
     try:
         temp = int(open("/sys/class/thermal/thermal_zone0/temp").read()) / 1000
@@ -107,24 +108,24 @@ def pi_status() -> dict:
     for name, path in (("sd", "/"), ("ssd", "/mnt/ssd")):
         try:
             u = shutil.disk_usage(path)
-            disks[name] = {"usado_gb": round(u.used / 1e9, 1), "total_gb": round(u.total / 1e9, 1),
+            disks[name] = {"used_gb": round(u.used / 1e9, 1), "total_gb": round(u.total / 1e9, 1),
                            "pct": round(100 * u.used / u.total)}
         except Exception:  # noqa: BLE001
-            disks[name] = "no disponible"
+            disks[name] = "unavailable"
     up = float(open("/proc/uptime").read().split()[0])
     return {
-        "temperatura_c": temp,
-        "ram_mb": {"total": mem.get("MemTotal"), "disponible": mem.get("MemAvailable")},
-        "disco": disks,
-        "carga_1_5_15": [round(x, 2) for x in os.getloadavg()],
-        "uptime_horas": round(up / 3600, 1),
-        "servicios": _running_services(),
+        "temperature_c": temp,
+        "ram_mb": {"total": mem.get("MemTotal"), "available": mem.get("MemAvailable")},
+        "disk": disks,
+        "load_1_5_15": [round(x, 2) for x in os.getloadavg()],
+        "uptime_hours": round(up / 3600, 1),
+        "services": _running_services(),
     }
 
 
 @mcp.tool()
 def net_check() -> dict:
-    """Diagnóstico de red: gateway, internet y DNS local (Pi-hole)."""
+    """Network diagnostics: gateway, internet and local DNS (Pi-hole)."""
     gw = ""
     for line in _run("ip", "route", "show", "default").splitlines():
         parts = line.split()
@@ -137,90 +138,90 @@ def net_check() -> dict:
         for token in out.split():
             if token.startswith("time="):
                 return f"ok ({token[5:]} ms)"
-        return "sin respuesta"
+        return "no reply"
 
     dns = _run("dig", "+short", "+time=2", "+tries=1", "google.com", "@127.0.0.1")
     return {
-        "gateway": {"ip": gw, "ping": ping(gw) if gw else "sin gateway"},
+        "gateway": {"ip": gw, "ping": ping(gw) if gw else "no gateway"},
         "internet": {"1.1.1.1": ping("1.1.1.1"), "8.8.8.8": ping("8.8.8.8")},
-        "dns_local": "ok" if dns else "no resuelve",
+        "local_dns": "ok" if dns else "not resolving",
     }
 
 
 @mcp.tool()
 def pihole_summary() -> dict:
-    """Resumen de Pi-hole: consultas, bloqueadas, porcentaje, dominios en listas y estado del bloqueo."""
+    """Pi-hole summary: queries, blocked, percentage, domains on lists and blocking state."""
     s = _api("GET", "/stats/summary")
     q = s.get("queries", {})
     blocking = _api("GET", "/dns/blocking")
     return {
-        "consultas_total": q.get("total"),
-        "bloqueadas": q.get("blocked"),
-        "porcentaje_bloqueado": round(q.get("percent_blocked", 0), 1),
-        "dominios_unicos": q.get("unique_domains"),
-        "clientes_activos": s.get("clients", {}).get("active"),
-        "dominios_en_listas": s.get("gravity", {}).get("domains_being_blocked"),
-        "bloqueo": blocking.get("blocking"),
-        "pausa_restante_s": blocking.get("timer"),
+        "queries_total": q.get("total"),
+        "blocked": q.get("blocked"),
+        "percent_blocked": round(q.get("percent_blocked", 0), 1),
+        "unique_domains": q.get("unique_domains"),
+        "active_clients": s.get("clients", {}).get("active"),
+        "domains_on_lists": s.get("gravity", {}).get("domains_being_blocked"),
+        "blocking": blocking.get("blocking"),
+        "pause_left_s": blocking.get("timer"),
     }
 
 
 @mcp.tool()
 def pihole_top_clients(count: int = 10) -> list:
-    """Dispositivos con más consultas DNS (nombre, ip, consultas)."""
+    """Devices with the most DNS queries (name, ip, queries)."""
     d = _api("GET", f"/stats/top_clients?count={_clamp(count, 1, 25)}")
-    return [{"nombre": c.get("name") or c.get("ip"), "ip": c.get("ip"), "consultas": c.get("count")}
+    return [{"name": c.get("name") or c.get("ip"), "ip": c.get("ip"), "queries": c.get("count")}
             for c in d.get("clients", [])]
 
 
 @mcp.tool()
 def pihole_top_blocked(count: int = 10) -> list:
-    """Dominios más bloqueados por Pi-hole."""
+    """Domains most blocked by Pi-hole."""
     d = _api("GET", f"/stats/top_domains?blocked=true&count={_clamp(count, 1, 25)}")
-    return [{"dominio": x.get("domain"), "bloqueos": x.get("count")} for x in d.get("domains", [])]
+    return [{"domain": x.get("domain"), "blocks": x.get("count")} for x in d.get("domains", [])]
 
 
 @mcp.tool()
 def pihole_devices() -> list:
-    """Dispositivos con lease DHCP en la LAN (nombre, ip, mac, cuándo vence)."""
+    """Devices with a DHCP lease on the LAN (name, ip, mac, expiry)."""
     d = _api("GET", "/dhcp/leases")
     out = []
     for lease in d.get("leases", []):
-        out.append({"nombre": lease.get("name") or "(sin nombre)", "ip": lease.get("ip"),
+        out.append({"name": lease.get("name") or "(no name)", "ip": lease.get("ip"),
                     "mac": lease.get("hwaddr"),
-                    "vence": time.strftime("%Y-%m-%d %H:%M", time.localtime(lease.get("expires", 0)))})
+                    "expires": time.strftime("%Y-%m-%d %H:%M", time.localtime(lease.get("expires", 0)))})
     return sorted(out, key=lambda x: tuple(int(p) for p in (x["ip"] or "0.0.0.0").split(".")))
 
 
 @mcp.tool()
 def pihole_recent_queries(client_ip: str = "", count: int = 20) -> list:
-    """Últimas consultas DNS, opcionalmente de un dispositivo (por IP). Máximo 50."""
+    """Latest DNS queries, optionally for one device (by IP). 50 at most."""
     path = f"/queries?length={_clamp(count, 1, 50)}"
     if client_ip:
         if not all(c.isdigit() or c == "." for c in client_ip):
-            return [{"error": "client_ip inválida"}]
+            return [{"error": "invalid client_ip"}]
         path += f"&client_ip={client_ip}"
     d = _api("GET", path)
-    return [{"hora": time.strftime("%H:%M:%S", time.localtime(q.get("time", 0))),
-             "dominio": q.get("domain"), "estado": q.get("status"),
-             "cliente": (q.get("client") or {}).get("name") or (q.get("client") or {}).get("ip")}
+    return [{"time": time.strftime("%H:%M:%S", time.localtime(q.get("time", 0))),
+             "domain": q.get("domain"), "status": q.get("status"),
+             "client": (q.get("client") or {}).get("name") or (q.get("client") or {}).get("ip")}
             for q in d.get("queries", [])]
 
 
 @mcp.tool()
 def pihole_pause(minutes: int = 5) -> dict:
-    """Pausa el bloqueo de anuncios de Pi-hole por N minutos (1 a 10) y lo reanuda solo.
-    Úsalo solo si el usuario lo pide explícitamente (p. ej. una web no abre por el bloqueo)."""
+    """Pauses Pi-hole ad blocking for N minutes (1 to 10); it resumes by itself.
+    Use it only when the user explicitly asks (e.g. a website will not open because of blocking)."""
     minutes = _clamp(minutes, 1, MAX_PAUSE_MIN)
     r = _api("POST", "/dns/blocking", {"blocking": False, "timer": minutes * 60})
-    return {"bloqueo": r.get("blocking"), "se_reanuda_en_min": minutes}
+    return {"blocking": r.get("blocking"), "resumes_in_min": minutes}
 
 
 @mcp.tool()
 def pihole_resume() -> dict:
-    """Reanuda el bloqueo de Pi-hole ahora mismo."""
+    """Resumes Pi-hole blocking right now."""
     r = _api("POST", "/dns/blocking", {"blocking": True})
-    return {"bloqueo": r.get("blocking")}
+    return {"blocking": r.get("blocking")}
 
 
 if __name__ == "__main__":

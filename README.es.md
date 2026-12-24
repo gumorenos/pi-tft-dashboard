@@ -11,27 +11,21 @@ Dashboard para una Raspberry Pi 3B+ con DietPi/Debian, dibujado directamente en 
 
 > **Advertencia:** estos scripts se ejecutan como root y pueden reiniciar servicios y el equipo (reinicio de último recurso, botones de reinicio, watchdog). Úsalo bajo tu responsabilidad: revisa los scripts antes de instalarlos y pruébalo primero en un Pi de pruebas. Se ofrece sin garantía (ver `LICENSE`).
 
-## Idiomas: qué está en español y qué es bilingüe
+## Idiomas
 
-| Parte | Español | Inglés |
-|---|---|---|
-| README, guía de restauración (`docs/RESTAURAR.md` / `docs/RESTORE.md`) y README de nanobot | Sí | Sí |
-| Plantillas del agente de nanobot (`AGENTS` y `USER`, `.md.example` / `.en.md.example`) | Sí | Sí |
-| Comentarios de los `.env.example` | Sí | Sí |
-| Textos de la pantalla TFT: etiquetas, botones, fechas, avisos y descripción del clima (`DASHBOARD_LANG=es\|en`, por defecto `es`) | Sí | Sí |
-| Capturas de `docs/` | Sí | Sí |
+La pantalla y los mensajes de los scripts están en español o en inglés; el código está comentado en inglés.
 
-**Solo en español** (por ahora):
+El idioma se elige al instalar: `sudo ./install.sh --lang es|en` (si no se indica, lo pregunta; por defecto `es`). Queda guardado en `/etc/pi-lang.env` como `PI_LANG=es|en`, y se puede cambiar editando ese archivo. Los scripts lo leen en cada ejecución; el dashboard y nanobot, al reiniciar su servicio. `DASHBOARD_LANG` en `/etc/dashboard.env` tiene prioridad solo para el dashboard.
 
-- Los comentarios y docstrings del código.
-- Los avisos de ntfy de `pi-monitor.sh`, `pi-ssh-notify.sh` y `remote-watch.sh`.
-- La salida de `install.sh`, de los asistentes de nanobot (`nanobot-telegram-setup`, `nanobot-opencode-setup`, `nanobot-add-models`, `nanobot-secrets-to-env`) y de `backlight-test.sh`.
-- El log de los respaldos y el README que se genera dentro del repo de respaldos.
-- Los mensajes de log del dashboard y la descripción de las unidades de systemd.
-- Las herramientas MCP de nanobot (`nanobot/pi-tools/server.py`): descripciones y respuestas.
-- Los nombres y comentarios de las pruebas.
+| Parte | Idiomas |
+|---|---|
+| Pantalla TFT, incluida la descripción del clima | Español o inglés |
+| Avisos de ntfy, salida del instalador y de los asistentes, logs y README del repo de respaldos | Español o inglés |
+| README, guía de restauración, README de nanobot, plantillas del agente y `.env.example` | Los dos |
+| Comentarios, docstrings, pruebas y unidades de systemd | Inglés |
+| Herramientas MCP de nanobot (descripciones y respuestas) | Inglés; el agente responde en el idioma de sus archivos de `workspace/` |
 
-Si necesitas esas partes en inglés, los textos están agrupados y son fáciles de traducir; las contribuciones son bienvenidas.
+`remote-watch.sh` corre en otro equipo: su idioma se define con `PI_LANG` en `~/.config/pi-watch.env`.
 
 ## Características
 
@@ -60,7 +54,7 @@ Si necesitas esas partes en inglés, los textos están agrupados y son fáciles 
 ```bash
 git clone https://github.com/gumorenos/pi-tft-dashboard.git
 cd pi-tft-dashboard
-sudo ./install.sh --all
+sudo ./install.sh --all            # pregunta el idioma (o --lang es|en)
 sudo nano /etc/dashboard.env      # poner las claves reales
 sudo systemctl restart dashboard
 journalctl -u dashboard -f
@@ -71,6 +65,7 @@ journalctl -u dashboard -f
 | Opción | Qué instala |
 |---|---|
 | (ninguna) | Dependencias, `/root/dashboard.py` y el servicio `dashboard` |
+| `--lang es\|en` | Idioma de la pantalla y de los mensajes (se guarda en `/etc/pi-lang.env`) |
 | `--backup` | Respaldo diario de la configuración en `/mnt/ssd/backups` |
 | `--bootlog` | Registro de arranques en `/var/lib/dashboard/boots.log` |
 | `--watchdog` | Watchdog de hardware vía systemd (ver más abajo) |
@@ -94,7 +89,7 @@ OWM_API_KEY=cambiar
 OWM_CITY=Lima,PE
 #PIHOLE_URL=http://localhost:8089   # la interfaz de Pi-hole; con el puerto estándar: http://localhost
 #DASHBOARD_TZ=America/Lima
-#DASHBOARD_LANG=es   # idioma de la pantalla: es | en
+#DASHBOARD_LANG=es   # solo la pantalla: es | en (si no, usa PI_LANG)
 #DASHBOARD_PET=beagle # mascota: beagle | shepherd | tabby | white-cat | none
 #NIGHT_START=23
 #NIGHT_END=6

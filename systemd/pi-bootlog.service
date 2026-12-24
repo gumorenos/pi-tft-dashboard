@@ -1,5 +1,5 @@
 [Unit]
-Description=Registrar arranque del Pi
+Description=Record Pi boot
 After=local-fs.target
 
 [Service]

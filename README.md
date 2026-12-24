@@ -8,31 +8,25 @@ A dashboard for a Raspberry Pi 3B+ running DietPi/Debian, drawn straight into th
 |---|---|---|
 | ![Page 1](docs/pagina1-en.png) | ![Page 2](docs/pagina2-en.png) | ![Page 3](docs/pagina3-en.png) |
 
-> The screen speaks Spanish or English: set `DASHBOARD_LANG=en` (default `es`). The screenshots above use example data and the English UI; Spanish ones are in `docs/pagina1.png`, `pagina2.png` and `pagina3.png`.
+> The screen and the alerts speak Spanish or English (default `es`; see [Languages](#languages)). The screenshots above use example data and the English UI; Spanish ones are in `docs/pagina1.png`, `pagina2.png` and `pagina3.png`.
 
 > **Warning:** these scripts run as root and can restart services and reboot the machine (last-resort reboot, reboot buttons, watchdog). Use them at your own risk: read the scripts before installing them and try them on a spare Pi first. Provided without warranty (see `LICENSE`).
 
-## Languages: what is in Spanish and what is bilingual
+## Languages
 
-| Part | Spanish | English |
-|---|---|---|
-| README, restore guide (`docs/RESTAURAR.md` / `docs/RESTORE.md`) and nanobot README | Yes | Yes |
-| nanobot agent templates (`AGENTS` and `USER`, `.md.example` / `.en.md.example`) | Yes | Yes |
-| Comments in the `.env.example` files | Yes | Yes |
-| TFT screen texts: labels, buttons, dates, warnings and the weather description (`DASHBOARD_LANG=es\|en`, default `es`) | Yes | Yes |
-| Screenshots in `docs/` | Yes | Yes |
+The screen and the script messages come in Spanish or English; the code is commented in English.
 
-**Spanish only** (for now):
+Choose the language at install time: `sudo ./install.sh --lang es|en` (it asks if not given; default `es`). It is saved in `/etc/pi-lang.env` as `PI_LANG=es|en`, and you can change it by editing that file. Scripts read it on every run; the dashboard and nanobot pick it up when their service restarts. `DASHBOARD_LANG` in `/etc/dashboard.env` overrides it for the dashboard only.
 
-- Code comments and docstrings.
-- The ntfy alerts from `pi-monitor.sh`, `pi-ssh-notify.sh` and `remote-watch.sh`.
-- The output of `install.sh`, of the nanobot helpers (`nanobot-telegram-setup`, `nanobot-opencode-setup`, `nanobot-add-models`, `nanobot-secrets-to-env`) and of `backlight-test.sh`.
-- The backup log and the README generated inside the backups repo.
-- The dashboard's log messages and the systemd unit descriptions.
-- The nanobot MCP tools (`nanobot/pi-tools/server.py`): descriptions and responses.
-- Test names and comments.
+| Part | Languages |
+|---|---|
+| TFT screen, including the weather description | Spanish or English |
+| ntfy alerts, installer and helper output, logs and the backups repo README | Spanish or English |
+| README, restore guide, nanobot README, agent templates and `.env.example` files | Both |
+| Comments, docstrings, tests and systemd units | English |
+| nanobot MCP tools (descriptions and responses) | English; the agent answers in the language of its `workspace/` files |
 
-If you need those parts in English, the texts are grouped together and easy to translate; contributions are welcome.
+`remote-watch.sh` runs on another machine: set its language with `PI_LANG` in `~/.config/pi-watch.env`.
 
 ## Features
 
@@ -61,7 +55,7 @@ If you need those parts in English, the texts are grouped together and easy to t
 ```bash
 git clone https://github.com/gumorenos/pi-tft-dashboard.git
 cd pi-tft-dashboard
-sudo ./install.sh --all
+sudo ./install.sh --all --lang en
 sudo nano /etc/dashboard.env      # put your real keys
 sudo systemctl restart dashboard
 journalctl -u dashboard -f
@@ -72,6 +66,7 @@ journalctl -u dashboard -f
 | Option | What it installs |
 |---|---|
 | (none) | Dependencies, `/root/dashboard.py` and the `dashboard` service |
+| `--lang es\|en` | Language of the screen and messages (saved in `/etc/pi-lang.env`) |
 | `--backup` | Daily configuration backup to `/mnt/ssd/backups` |
 | `--bootlog` | Boot log in `/var/lib/dashboard/boots.log` |
 | `--watchdog` | Hardware watchdog through systemd (see below) |
@@ -95,7 +90,7 @@ OWM_API_KEY=change-me
 OWM_CITY=Lima,PE
 #PIHOLE_URL=http://localhost:8089   # Pi-hole web interface; with the standard port: http://localhost
 #DASHBOARD_TZ=America/Lima
-#DASHBOARD_LANG=en   # screen language: es | en
+#DASHBOARD_LANG=en   # screen only: es | en (otherwise PI_LANG)
 #DASHBOARD_PET=beagle # pet: beagle | shepherd | tabby | white-cat | none
 #NIGHT_START=23
 #NIGHT_END=6

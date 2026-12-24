@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Prueba los modelos de un proveedor YA configurado en nanobot (clave añadida desde la WebUI o
-en config.json) y crea presets para /model, mostrando el motivo real de cada fallo.
+"""Tests the models of a provider ALREADY configured in nanobot (key added from the WebUI or in
+config.json) and creates presets for /model, showing the real reason for each failure.
 
-Uso:  sudo nanobot-add-models PROVEEDOR [--free] [--tools] [--limit N] [--fallback N] [--models a,b,c]
-  PROVEEDOR  nombre del proveedor en nanobot: openrouter, dashscope, groq, mistral, nvidia, deepseek...
-  --free     (OpenRouter) solo modelos con precio cero
-  --tools    solo modelos que declaran soporte de herramientas (el agente las necesita)
-  --limit N  máximo de modelos a probar (por defecto 8)
-  --fallback N  añade los N primeros que respondan al final de la cadena de respaldo
-  --models   lista explícita de ids (en vez de leer el catálogo)
-La base de la API se toma de la configuración del proveedor (útil para planes con URL propia,
-p. ej. Qwen Cloud Token Plan) o de una tabla de valores por defecto.
+Usage:  sudo nanobot-add-models PROVIDER [--free] [--tools] [--limit N] [--fallback N] [--models a,b,c]
+  PROVIDER   provider name in nanobot: openrouter, dashscope, groq, mistral, nvidia, deepseek...
+  --free     (OpenRouter) zero-price models only
+  --tools    only models that declare tool support (the agent needs it)
+  --limit N  maximum number of models to test (default 8)
+  --fallback N  appends the first N that answer to the end of the fallback chain
+  --models   explicit list of ids (instead of reading the catalogue)
+The API base comes from the provider's settings (useful for plans with their own URL, e.g. Qwen
+Cloud Token Plan) or from a table of defaults.
+Message language: PI_LANG=es|en in /etc/pi-lang.env (default es).
 """
 import argparse
 import json
@@ -33,6 +34,27 @@ BASES = {
     "nvidia": "https://integrate.api.nvidia.com/v1",
     "deepseek": "https://api.deepseek.com/v1",
 }
+
+
+def _lang() -> str:
+    """PI_LANG from the environment or /etc/pi-lang.env (es | en, default es)."""
+    value = os.environ.get("PI_LANG", "")
+    if not value:
+        try:
+            with open("/etc/pi-lang.env") as f:
+                for line in f:
+                    if line.startswith("PI_LANG="):
+                        value = line.split("=", 1)[1]
+        except OSError:
+            pass
+    return "en" if value.strip().strip("\"'").lower() == "en" else "es"
+
+
+LANG = _lang()
+
+
+def tx(es: str, en: str) -> str:
+    return en if LANG == "en" else es
 
 
 def load_env():
@@ -94,28 +116,31 @@ def main():
     ap.add_argument("--models", default="")
     args = ap.parse_args()
     if os.geteuid() != 0:
-        sys.exit("Ejecuta con sudo")
+        sys.exit(tx("Ejecuta con sudo", "Run with sudo"))
 
     env = load_env()
     cfg = json.load(open(CFG))
     prov = cfg.get("providers", {}).get(args.provider)
     if not prov:
-        sys.exit(f"El proveedor '{args.provider}' no está en config.json. Añádelo en la WebUI (Ajustes) primero.")
+        sys.exit(tx(f"El proveedor '{args.provider}' no está en config.json. Añádelo en la WebUI (Ajustes) primero.",
+                    f"Provider '{args.provider}' is not in config.json. Add it in the WebUI (Settings) first."))
     key = expand(pick(prov, "apiKey", "api_key", default=""), env)
     if not key:
-        sys.exit(f"El proveedor '{args.provider}' no tiene clave configurada.")
+        sys.exit(tx(f"El proveedor '{args.provider}' no tiene clave configurada.",
+                    f"Provider '{args.provider}' has no key configured."))
     base = (pick(prov, "apiBase", "api_base") or BASES.get(args.provider) or "").rstrip("/")
     if not base:
-        sys.exit("No conozco la URL base de este proveedor: fíjala en su apiBase.")
+        sys.exit(tx("No conozco la URL base de este proveedor: fíjala en su apiBase.",
+                    "Unknown base URL for this provider: set it in its apiBase."))
 
-    # 1) Candidatos
+    # 1) Candidates
     ctx = {}
     if args.models:
         ids = [m.strip() for m in args.models.split(",") if m.strip()]
     else:
         code, body = http("GET", f"{base}/models", key)
         if code != 200:
-            sys.exit(f"No se pudo leer el catálogo (HTTP {code}): {error_text(body)}")
+            sys.exit(tx("No se pudo leer el catálogo", "Could not read the catalogue") + f" (HTTP {code}): {error_text(body)}")
         items = body.get("data", [])
         cand = []
         for m in items:
@@ -126,7 +151,7 @@ def main():
             sp = m.get("supported_parameters")
             if args.tools and sp is not None and "tools" not in sp:
                 continue
-            # descartar modelos que no son de chat de texto (imagen, voz, embeddings, seguridad)
+            # skip models that are not text chat (image, voice, embeddings, safety)
             if re.search(r"image|tts|audio|embed|wan\d|vision-exp|guard|safety|reward|parse|rerank|whisper", mid, re.I):
                 continue
             arch = (m.get("architecture") or {}).get("output_modalities")
@@ -137,16 +162,17 @@ def main():
         ids = [mid for _, mid in sorted(cand, reverse=True)]
     ids = ids[: args.limit]
     if not ids:
-        sys.exit("No hay modelos que cumplan el filtro.")
+        sys.exit(tx("No hay modelos que cumplan el filtro.", "No models match the filter."))
 
-    # 2) Probar
-    print(f"Probando {len(ids)} modelos de '{args.provider}' en {base}")
+    # 2) Test
+    print(tx(f"Probando {len(ids)} modelos de '{args.provider}' en {base}",
+             f"Testing {len(ids)} models from '{args.provider}' at {base}"))
     working = []
     for mid in ids:
         t0 = time.time()
         code, body = http("POST", f"{base}/chat/completions", key, {
             "model": mid, "max_tokens": 128,
-            "messages": [{"role": "user", "content": "Responde solo: hola"}]})
+            "messages": [{"role": "user", "content": tx("Responde solo: hola", "Reply only: hello")}]})
         dt = time.time() - t0
         msg = None
         try:
@@ -156,16 +182,16 @@ def main():
         except Exception:  # noqa: BLE001
             pass
         if code == 401:
-            sys.exit("La clave fue rechazada (401). Revísala en la WebUI.")
+            sys.exit(tx("La clave fue rechazada (401). Revísala en la WebUI.", "The key was rejected (401). Check it in the WebUI."))
         if msg:
             print(f"  OK    {mid}  ({dt:.1f}s)")
             working.append(mid)
         else:
-            print(f"  falla {mid} -> HTTP {code} {error_text(body)}")
+            print(f"  {tx('falla', 'fail ')} {mid} -> HTTP {code} {error_text(body)}")
     if not working:
-        sys.exit("Ningún modelo respondió; no se cambia nada.")
+        sys.exit(tx("Ningún modelo respondió; no se cambia nada.", "No model answered; nothing is changed."))
 
-    # 3) Presets y respaldo
+    # 3) Presets and backup
     shutil.copy2(CFG, CFG + ".bak.addmodels")
     pkey = "modelPresets" if "modelPresets" in cfg or "model_presets" not in cfg else "model_presets"
     presets = cfg.setdefault(pkey, {})
@@ -186,12 +212,14 @@ def main():
     json.dump(cfg, open(CFG, "w"), indent=2, ensure_ascii=False)
     shutil.chown(CFG, "dietpi", "dietpi")
     os.chmod(CFG, 0o600)
-    print("Presets creados:", ", ".join(added))
+    print(tx("Presets creados:", "Presets created:"), ", ".join(added))
     if args.fallback:
-        print(f"Añadidos {min(args.fallback, len(working))} al final de la cadena de respaldo.")
+        n = min(args.fallback, len(working))
+        print(tx(f"Añadidos {n} al final de la cadena de respaldo.", f"Added {n} to the end of the fallback chain."))
     subprocess.run(["systemctl", "restart", "nanobot"])
-    print("nanobot reiniciado. En Telegram: /model para ver los presets, /model NOMBRE para cambiar.")
-    print(f"Para revertir: cp {CFG}.bak.addmodels {CFG} && systemctl restart nanobot")
+    print(tx("nanobot reiniciado. En Telegram: /model para ver los presets, /model NOMBRE para cambiar.",
+             "nanobot restarted. In Telegram: /model lists the presets, /model NAME switches."))
+    print(tx("Para revertir", "To revert") + f": cp {CFG}.bak.addmodels {CFG} && systemctl restart nanobot")
 
 
 if __name__ == "__main__":

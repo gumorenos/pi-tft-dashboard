@@ -1,25 +1,27 @@
 #!/bin/bash
-# Vigilante EXTERNO: corre en otro equipo (p. ej. otro Raspberry Pi tuyo) y avisa por ntfy si el Pi no
-# responde por Tailscale. Cubre el caso en que el Pi está completamente caído y, por tanto,
-# no puede avisar por sí mismo.
+# EXTERNAL watcher: runs on another machine (e.g. another Raspberry Pi of yours) and sends an
+# ntfy alert if the Pi stops answering over Tailscale. It covers the case where the Pi is
+# completely down and therefore cannot report it itself.
 #
-# Configuración en ~/.config/pi-watch.env (chmod 600):
-#   WATCH_HOST=100.x.y.z        IP de Tailscale del Pi
-#   WATCH_PORT=22               puerto TCP a probar
-#   WATCH_NAME=Pi               nombre en los avisos
-#   NTFY_TOPIC=...              mismo tema que usa el Pi
+# Settings in ~/.config/pi-watch.env (chmod 600):
+#   WATCH_HOST=100.x.y.z        Tailscale IP of the Pi
+#   WATCH_PORT=22               TCP port to probe
+#   WATCH_NAME=Pi               name used in the alerts
+#   NTFY_TOPIC=...              same topic the Pi uses
 #   NTFY_URL=https://ntfy.sh
-#   FAILS_TO_ALERT=3            fallos seguidos (uno por minuto) antes de avisar
-# Programar con cron:  * * * * * $HOME/bin/pi-watch.sh >/dev/null 2>&1
+#   FAILS_TO_ALERT=3            failures in a row (one per minute) before alerting
+#   PI_LANG=es                  alert language: es | en
+# Schedule with cron:  * * * * * $HOME/bin/pi-watch.sh >/dev/null 2>&1
 set -u
 
 CONF="${PI_WATCH_CONF:-$HOME/.config/pi-watch.env}"
 # shellcheck disable=SC1090
 [ -f "$CONF" ] && . "$CONF"
+tx() { if [ "${PI_LANG:-es}" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }   # tx "español" "english"
 
-HOST="${WATCH_HOST:?falta WATCH_HOST}"
+HOST="${WATCH_HOST:?$(tx "falta WATCH_HOST" "WATCH_HOST is missing")}"
 PORT="${WATCH_PORT:-22}"
-TOPIC="${NTFY_TOPIC:?falta NTFY_TOPIC}"
+TOPIC="${NTFY_TOPIC:?$(tx "falta NTFY_TOPIC" "NTFY_TOPIC is missing")}"
 URL="${NTFY_URL:-https://ntfy.sh}"
 NAME="${WATCH_NAME:-Pi}"
 FAILS_TO_ALERT="${FAILS_TO_ALERT:-3}"
@@ -28,7 +30,7 @@ STATE="${XDG_STATE_HOME:-$HOME/.local/state}/pi-watch"
 mkdir -p "$STATE"
 FAILS="$STATE/fails"; SINCE="$STATE/since"; ALERTED="$STATE/alerted"
 
-notify() {   # notify "título" "mensaje" prioridad tags
+notify() {   # notify "title" "message" priority tags
     local payload
     payload=$(python3 - "$TOPIC" "$1" "$2" "${3:-3}" "${4:-}" <<'PY'
 import json, sys
@@ -42,13 +44,13 @@ PY
     curl -fsS -m 10 --retry 2 -H "Content-Type: application/json" -d "$payload" "$URL" >/dev/null
 }
 
-# Si este equipo no tiene internet no se puede juzgar ni avisar: no hacer nada.
+# Without internet on this machine nothing can be judged or reported: do nothing.
 ping -c1 -W3 1.1.1.1 >/dev/null 2>&1 || ping -c1 -W3 8.8.8.8 >/dev/null 2>&1 || exit 0
 
 if timeout 5 bash -c "exec 3<>/dev/tcp/$HOST/$PORT" 2>/dev/null; then
     if [ -f "$ALERTED" ]; then
         mins=$(( ( $(date +%s) - $(cat "$SINCE" 2>/dev/null || date +%s) ) / 60 ))
-        notify "✅ $NAME vuelve a responder" "Estuvo sin respuesta ~${mins} min." 3 white_check_mark && rm -f "$ALERTED"
+        notify "✅ $NAME $(tx "vuelve a responder" "is answering again")" "$(tx "Estuvo sin respuesta ~${mins} min." "It was unreachable for ~${mins} min.")" 3 white_check_mark && rm -f "$ALERTED"
     fi
     rm -f "$FAILS" "$SINCE"
     exit 0
@@ -58,6 +60,6 @@ n=$(( $(cat "$FAILS" 2>/dev/null || echo 0) + 1 ))
 echo "$n" > "$FAILS"
 [ -f "$SINCE" ] || date +%s > "$SINCE"
 if [ "$n" -ge "$FAILS_TO_ALERT" ] && [ ! -f "$ALERTED" ]; then
-    notify "🔴 $NAME no responde" "Sin respuesta por Tailscale en ${HOST}:${PORT} desde hace ~${n} min. Puede estar apagado, sin red o sin luz." 5 rotating_light && touch "$ALERTED"
+    notify "🔴 $NAME $(tx "no responde" "is not answering")" "$(tx "Sin respuesta por Tailscale en ${HOST}:${PORT} desde hace ~${n} min. Puede estar apagado, sin red o sin luz." "No answer over Tailscale at ${HOST}:${PORT} for ~${n} min. It may be off, offline or without power.")" 5 rotating_light && touch "$ALERTED"
 fi
 exit 0

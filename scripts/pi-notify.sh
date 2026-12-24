@@ -1,11 +1,15 @@
 #!/bin/bash
-# Envía una notificación push por ntfy.
-# Uso: pi-notify.sh "Título" "Mensaje" [prioridad: min|low|default|high|urgent] [tag1,tag2]
-# Configuración en /etc/pi-alert.env: NTFY_TOPIC (obligatorio), NTFY_URL, NTFY_TOKEN.
+# Sends a push notification through ntfy.
+# Usage: pi-notify.sh "Title" "Message" [priority: min|low|default|high|urgent] [tag1,tag2]
+# Settings in /etc/pi-alert.env: NTFY_TOPIC (required), NTFY_URL, NTFY_TOKEN.
+# Message language: PI_LANG=es|en in /etc/pi-lang.env (default es).
+if [ -z "${PI_LANG:-}" ] && [ -f /etc/pi-lang.env ]; then . /etc/pi-lang.env; fi
+tx() { if [ "${PI_LANG:-es}" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }   # tx "español" "english"
+
 ENV=/etc/pi-alert.env
 # shellcheck disable=SC1090
 [ -f "$ENV" ] && . "$ENV"
-[ -n "${NTFY_TOPIC:-}" ] || { echo "pi-notify: falta NTFY_TOPIC en $ENV" >&2; exit 2; }
+[ -n "${NTFY_TOPIC:-}" ] || { echo "pi-notify: $(tx "falta NTFY_TOPIC en $ENV" "NTFY_TOPIC is missing in $ENV")" >&2; exit 2; }
 
 URL="${NTFY_URL:-https://ntfy.sh}"
 TITLE="${1:-Pi}"

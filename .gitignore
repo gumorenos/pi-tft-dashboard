@@ -10,7 +10,7 @@ venv/
 dist/
 build/
 
-# Capturas de documentacion
+# Documentation screenshots
 !docs/*.png
 *.key
 *.age

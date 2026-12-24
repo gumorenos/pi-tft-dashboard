@@ -1,7 +1,11 @@
 #!/bin/bash
-# Monitor ligero (se ejecuta cada minuto con pi-monitor.timer).
-# Avisa por ntfy cuando algo cae (tras 2 fallos seguidos) y cuando se recupera.
-# Si el aviso no se pudo entregar (p. ej. sin internet), avisa después de que se resuelva.
+# Lightweight monitor (runs every minute from pi-monitor.timer).
+# Sends an ntfy alert when something goes down (after 2 failures in a row) and when it recovers.
+# If the alert could not be delivered (e.g. no internet), it reports once the problem is over.
+# Message language: PI_LANG=es|en in /etc/pi-lang.env (default es).
+if [ -z "${PI_LANG:-}" ] && [ -f /etc/pi-lang.env ]; then . /etc/pi-lang.env; fi
+tx() { if [ "${PI_LANG:-es}" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }   # tx "español" "english"
+
 STATE=/run/pi-monitor
 BOOTS=/var/lib/dashboard/boots.log
 BOOT_MARK=/var/lib/dashboard/boot_notified
@@ -11,9 +15,9 @@ FAILS_TO_ALERT=2
 TEMP_MAX=75
 DISK_MAX=90
 
-# Reinicio de último recurso: si el DNS local lleva RESCUE_AFTER segundos caído (y el fallo
-# es del Pi, no del proveedor), reiniciar. Protecciones contra bucles de reinicio:
-# uptime mínimo y un solo reinicio de rescate cada RESCUE_COOLDOWN segundos.
+# Last-resort reboot: if local DNS has been down for RESCUE_AFTER seconds (and the fault is the
+# Pi's, not the ISP's), reboot. Protections against reboot loops: a minimum uptime and a single
+# rescue reboot every RESCUE_COOLDOWN seconds.
 PIHOLE_DNS="${PIHOLE_DNS:-127.0.0.1}"
 RESCUE_AFTER="${RESCUE_AFTER:-900}"             # 15 min
 RESCUE_MIN_UPTIME="${RESCUE_MIN_UPTIME:-1800}"  # 30 min
@@ -23,7 +27,7 @@ RESCUE_REASON=/var/lib/dashboard/rescue_reason
 
 mkdir -p "$STATE"
 
-# check <id> <ok:1|0> <título> <detalle>
+# check <id> <ok:1|0> <title> <detail>
 check() {
     local id="$1" ok="$2" title="$3" detail="$4"
     local fails="$STATE/$id.fails" alerted="$STATE/$id.alerted" since="$STATE/$id.since"
@@ -32,9 +36,9 @@ check() {
         n=$(cat "$fails" 2>/dev/null || echo 0)
         mins=$(( ( $(date +%s) - $(cat "$since" 2>/dev/null || date +%s) ) / 60 ))
         if [ -f "$alerted" ]; then
-            "$NOTIFY" "✅ Recuperado: $title" "Volvió a la normalidad tras ~${mins} min." default white_check_mark && rm -f "$alerted"
+            "$NOTIFY" "✅ $(tx "Recuperado" "Recovered"): $title" "$(tx "Volvió a la normalidad tras ~${mins} min." "Back to normal after ~${mins} min.")" default white_check_mark && rm -f "$alerted"
         elif [ "$n" -ge "$FAILS_TO_ALERT" ]; then
-            "$NOTIFY" "ℹ️ Ya resuelto: $title" "Duró ~${mins} min y no se pudo avisar antes." low information_source
+            "$NOTIFY" "ℹ️ $(tx "Ya resuelto" "Already solved"): $title" "$(tx "Duró ~${mins} min y no se pudo avisar antes." "It lasted ~${mins} min and could not be reported earlier.")" low information_source
         fi
         rm -f "$fails" "$since"
         return
@@ -47,24 +51,24 @@ check() {
     fi
 }
 
-# --- Red y DNS ---------------------------------------------------------------
-# dig +short imprime los errores de timeout en stdout: se descartan las líneas que empiezan por ";"
+# --- Network and DNS ---------------------------------------------------------
+# dig +short prints timeout errors on stdout: lines starting with ";" are discarded
 ok=0; dig +short +time=2 +tries=1 google.com @"$PIHOLE_DNS" 2>/dev/null | grep -v '^;' | grep -q . && ok=1
 dns_ok=$ok
-check dns "$ok" "Pi-hole no resuelve DNS" "El DNS local ($PIHOLE_DNS) no responde. Los equipos de la casa pueden quedarse sin internet."
+check dns "$ok" "$(tx "Pi-hole no resuelve DNS" "Pi-hole is not resolving DNS")" "$(tx "El DNS local ($PIHOLE_DNS) no responde. Los equipos de la casa pueden quedarse sin internet." "Local DNS ($PIHOLE_DNS) is not responding. Devices at home may lose internet access.")"
 
 ok=0; { ping -c1 -W2 1.1.1.1 >/dev/null 2>&1 || ping -c1 -W2 8.8.8.8 >/dev/null 2>&1; } && ok=1
 inet_ok=$ok
-check internet "$ok" "Sin internet" "El Pi no alcanza 1.1.1.1 ni 8.8.8.8. Revisa el módem o el proveedor."
+check internet "$ok" "$(tx "Sin internet" "No internet")" "$(tx "El Pi no alcanza 1.1.1.1 ni 8.8.8.8. Revisa el módem o el proveedor." "The Pi cannot reach 1.1.1.1 or 8.8.8.8. Check the modem or the ISP.")"
 
-# --- Reinicio de último recurso -----------------------------------------------
-# Problema = Pi-hole no contesta en absoluto (timeout) o no resuelve aunque hay internet.
-# Si el proveedor está caído (sin internet) NO se reinicia: no es culpa del Pi.
+# --- Last-resort reboot ------------------------------------------------------
+# Problem = Pi-hole does not answer at all (timeout) or does not resolve although there is internet.
+# If the ISP is down (no internet) it does NOT reboot: not the Pi's fault.
 problem=0
 if ! dig +time=2 +tries=1 pi.hole @"$PIHOLE_DNS" 2>/dev/null | grep -q "status:"; then
-    problem=1; why="Pi-hole no contesta consultas"
+    problem=1; why="$(tx "Pi-hole no contesta consultas" "Pi-hole does not answer queries")"
 elif [ "$dns_ok" = 0 ] && [ "$inet_ok" = 1 ]; then
-    problem=1; why="Pi-hole no resuelve nombres aunque hay internet"
+    problem=1; why="$(tx "Pi-hole no resuelve nombres aunque hay internet" "Pi-hole does not resolve names although there is internet")"
 fi
 rescue_since="$STATE/rescue.since"
 if [ "$problem" = 0 ]; then
@@ -78,37 +82,38 @@ else
         && [ "$up" -ge "$RESCUE_MIN_UPTIME" ] \
         && [ $((now - last)) -ge "$RESCUE_COOLDOWN" ]; then
         echo "$now" > "$RESCUE_MARK"
-        echo "$why durante más de $((RESCUE_AFTER / 60)) min" > "$RESCUE_REASON"
+        why="$why $(tx "durante más de $((RESCUE_AFTER / 60)) min" "for more than $((RESCUE_AFTER / 60)) min")"
+        echo "$why" > "$RESCUE_REASON"
         if [ -n "${RESCUE_DRYRUN:-}" ]; then
-            "$NOTIFY" "🧪 (simulacro) Reiniciaría el Pi" "$why durante más de $((RESCUE_AFTER / 60)) min. No se reinicia: modo simulacro." low test_tube
+            "$NOTIFY" "🧪 $(tx "(simulacro) Reiniciaría el Pi" "(dry run) Would reboot the Pi")" "$why. $(tx "No se reinicia: modo simulacro." "Not rebooting: dry-run mode.")" low test_tube
             rm -f "$RESCUE_MARK" "$RESCUE_REASON" "$rescue_since"
         else
-            "$NOTIFY" "🚨 Reiniciando el Pi (último recurso)" "$why durante más de $((RESCUE_AFTER / 60)) min y reiniciar servicios no bastó." urgent rotating_light
+            "$NOTIFY" "🚨 $(tx "Reiniciando el Pi (último recurso)" "Rebooting the Pi (last resort)")" "$why $(tx "y reiniciar servicios no bastó." "and restarting services was not enough.")" urgent rotating_light
             sync
             systemctl reboot
         fi
     fi
 fi
 
-# --- Servicios ---------------------------------------------------------------
+# --- Services ----------------------------------------------------------------
 for s in pihole-FTL unbound tailscaled syncthing dashboard; do
     ok=0; systemctl is-active --quiet "$s" && ok=1
-    check "svc-$s" "$ok" "Servicio caído: $s" "El servicio $s no está activo (el script de resiliencia intenta reiniciarlo)."
+    check "svc-$s" "$ok" "$(tx "Servicio caído" "Service down"): $s" "$(tx "El servicio $s no está activo (el script de resiliencia intenta reiniciarlo)." "Service $s is not active (the resilience script tries to restart it).")"
 done
 
 # --- Hardware ----------------------------------------------------------------
 t=$(( $(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo 0) / 1000 ))
 ok=1; [ "$t" -ge "$TEMP_MAX" ] && ok=0
-check temp "$ok" "Temperatura alta" "CPU a ${t} °C (límite ${TEMP_MAX} °C). Revisa ventilación."
+check temp "$ok" "$(tx "Temperatura alta" "High temperature")" "$(tx "CPU a ${t} °C (límite ${TEMP_MAX} °C). Revisa ventilación." "CPU at ${t} °C (limit ${TEMP_MAX} °C). Check ventilation.")"
 
-# Subtensión (vcgencmd get_throttled): bits 0/16 = voltaje bajo ahora / desde el arranque. El bit
-# "desde el arranque" se mantiene hasta reiniciar, así que el aviso sale una vez por arranque.
-# La limitación por temperatura (bits 1/17/3/19) es normal en una 3B+ y no avisa.
+# Undervoltage (vcgencmd get_throttled): bits 0/16 = low voltage now / since boot. The "since
+# boot" bit stays set until a reboot, so the alert fires once per boot.
+# Temperature throttling (bits 1/17/3/19) is normal on a 3B+ and does not alert.
 thr=$(vcgencmd get_throttled 2>/dev/null | cut -d= -f2)
 if [ -n "$thr" ]; then
     ok=1; [ $(( thr & 0x10001 )) -ne 0 ] && ok=0
-    check undervolt "$ok" "Voltaje bajo en la alimentación" "El Pi detectó subtensión (get_throttled=$thr). Revisa la fuente y el cable USB: es una causa típica de reinicios sin explicación."
-    # Historial en disco (sobrevive reinicios): una línea por cada cambio de get_throttled
+    check undervolt "$ok" "$(tx "Voltaje bajo en la alimentación" "Low power supply voltage")" "$(tx "El Pi detectó subtensión (get_throttled=$thr). Revisa la fuente y el cable USB: es una causa típica de reinicios sin explicación." "The Pi detected undervoltage (get_throttled=$thr). Check the power supply and USB cable: a typical cause of unexplained reboots.")"
+    # History on disk (survives reboots): one line for each change of get_throttled
     if [ "$thr" != "$(cat "$STATE/throttled.last" 2>/dev/null)" ]; then
         echo "$(date '+%F_%T') throttled=$thr temp=${t}C" >> "$HEALTH"
         echo "$thr" > "$STATE/throttled.last"
@@ -118,36 +123,36 @@ fi
 
 pct=$(df --output=pcent / | tail -1 | tr -dc '0-9')
 ok=1; [ "${pct:-0}" -ge "$DISK_MAX" ] && ok=0
-check disk-root "$ok" "Tarjeta SD casi llena" "La partición raíz está al ${pct}%."
+check disk-root "$ok" "$(tx "Tarjeta SD casi llena" "SD card almost full")" "$(tx "La partición raíz está al ${pct}%." "The root partition is at ${pct}%.")"
 
 if mountpoint -q /mnt/ssd; then
     pct=$(df --output=pcent /mnt/ssd | tail -1 | tr -dc '0-9')
     ok=1; [ "${pct:-0}" -ge "$DISK_MAX" ] && ok=0
-    check disk-ssd "$ok" "SSD casi lleno" "El SSD está al ${pct}%."
+    check disk-ssd "$ok" "$(tx "SSD casi lleno" "SSD almost full")" "$(tx "El SSD está al ${pct}%." "The SSD is at ${pct}%.")"
     ok=0; find /mnt/ssd/backups -mindepth 1 -maxdepth 1 -type d -name '20??????-??????' -mmin -3000 2>/dev/null | grep -q . && ok=1
-    # el respaldo solo es exigible si el Pi lleva más de 2 días encendido o ya existe alguno
+    # a backup is only required if the Pi has been up for more than 2 days or one already exists
     [ "$ok" = 0 ] && ! find /mnt/ssd/backups -mindepth 1 -maxdepth 1 -type d -name '20??????-??????' 2>/dev/null | grep -q . && [ "$(cut -d. -f1 /proc/uptime)" -lt 172800 ] && ok=1
-    check backup "$ok" "Respaldo atrasado" "No hay un respaldo de las últimas 50 horas en /mnt/ssd/backups."
+    check backup "$ok" "$(tx "Respaldo atrasado" "Backup overdue")" "$(tx "No hay un respaldo de las últimas 50 horas en /mnt/ssd/backups." "There is no backup from the last 50 hours in /mnt/ssd/backups.")"
 else
-    check disk-ssd 0 "SSD no montado" "/mnt/ssd no está montado."
+    check disk-ssd 0 "$(tx "SSD no montado" "SSD not mounted")" "$(tx "/mnt/ssd no está montado." "/mnt/ssd is not mounted.")"
 fi
 
-# --- Reinicio detectado ------------------------------------------------------
+# --- Reboot detected ---------------------------------------------------------
 if [ -s "$BOOTS" ]; then
     last=$(tail -n1 "$BOOTS")
     ep=${last%% *}
     done_ep=$(cat "$BOOT_MARK" 2>/dev/null)
     if [ -z "$done_ep" ]; then
-        echo "$ep" > "$BOOT_MARK"          # primera ejecución: solo registrar
+        echo "$ep" > "$BOOT_MARK"          # first run: just record it
     elif [ "$ep" != "$done_ep" ]; then
-        hora=$(date -d "@$ep" '+%H:%M')
-        cause="corte de luz, reinicio manual o botón"
-        case "$last" in *"wdt=0 "*) ;; *"wdt=-"*) ;; *) cause="reinicio forzado por el watchdog de hardware" ;; esac
+        boot_time=$(date -d "@$ep" '+%H:%M')
+        cause="$(tx "corte de luz, reinicio manual o botón" "power cut, manual reboot or button")"
+        case "$last" in *"wdt=0 "*) ;; *"wdt=-"*) ;; *) cause="$(tx "reinicio forzado por el watchdog de hardware" "forced reboot by the hardware watchdog")" ;; esac
         if [ -s "$RESCUE_REASON" ]; then
-            cause="reinicio de rescate automático ($(cat "$RESCUE_REASON"))"
+            cause="$(tx "reinicio de rescate automático" "automatic rescue reboot") ($(cat "$RESCUE_REASON"))"
             rm -f "$RESCUE_REASON"
         fi
-        "$NOTIFY" "🔄 El Pi se reinició" "Arrancó a las ${hora}. Causa probable: ${cause}. Detalle: ${last#* }" default arrows_counterclockwise && echo "$ep" > "$BOOT_MARK"
+        "$NOTIFY" "🔄 $(tx "El Pi se reinició" "The Pi rebooted")" "$(tx "Arrancó a las ${boot_time}. Causa probable: ${cause}. Detalle" "Booted at ${boot_time}. Likely cause: ${cause}. Detail"): ${last#* }" default arrows_counterclockwise && echo "$ep" > "$BOOT_MARK"
     fi
 fi
 exit 0

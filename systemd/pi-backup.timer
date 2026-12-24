@@ -1,5 +1,5 @@
 [Unit]
-Description=Respaldo diario de configuración del Pi
+Description=Daily Pi configuration backup
 
 [Timer]
 OnCalendar=*-*-* 03:30:00

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """TFT Dashboard — Raspberry Pi 3B+, DietPi Trixie, /dev/fb1, 480×320
-Renderizado directo al framebuffer vía mmap + PIL.
-Sin pygame, sin SDL, sin X11, sin Tkinter.
+Renders straight to the framebuffer with mmap + PIL.
+No pygame, no SDL, no X11, no Tkinter.
 
-Copyright (C) 2026 gumorenos. Software libre bajo la GNU GPL v3: ver el archivo LICENSE.
+Copyright (C) 2026 gumorenos. Free software under the GNU GPL v3: see the LICENSE file.
 """
 
 import os
@@ -27,24 +27,24 @@ import psutil
 from PIL import Image, ImageDraw, ImageFont
 
 try:
-    import numpy as np   # acelera la conversión RGB565 y permite escribir solo lo que cambió
+    import numpy as np   # speeds up the RGB565 conversion and allows writing only what changed
 except ImportError:
     np = None
 
-# ── Zona horaria ──────────────────────────────────────────────────────────────
+# ── Time zone ─────────────────────────────────────────────────────────────────
 try:
     from zoneinfo import ZoneInfo
     TZ = ZoneInfo(os.environ.get("DASHBOARD_TZ", "America/Lima"))
 except Exception:
     TZ = None
 
-# ── Idioma de la pantalla (DASHBOARD_LANG=es|en) ──────────────────────────────
-# Screen language. Texts of the TFT UI live here; logs and code comments stay in Spanish.
-LANG = os.environ.get("DASHBOARD_LANG", "es").strip().lower()[:2]
+# ── Language (DASHBOARD_LANG, else PI_LANG: es|en) ────────────────────────────
+# Texts of the TFT screen and log messages; es is the default.
+LANG = (os.environ.get("DASHBOARD_LANG") or os.environ.get("PI_LANG") or "es").strip().lower()[:2]
 if LANG not in ("es", "en"):
     LANG = "es"
 
-# Mascota de la página 1 (DASHBOARD_PET). Pet drawn on page 1; unknown values fall back to the beagle.
+# Pet drawn on page 1 (DASHBOARD_PET); unknown values fall back to the beagle.
 PET = os.environ.get("DASHBOARD_PET", "beagle").strip().lower()
 if PET not in ("beagle", "shepherd", "tabby", "white-cat", "none"):
     PET = "beagle"
@@ -101,8 +101,13 @@ STRINGS = {
 }
 
 
+def tx(es: str, en: str) -> str:
+    """Log message in the configured language."""
+    return en if LANG == "en" else es
+
+
 def tr(key, **kw):
-    """Texto de la UI en el idioma configurado (con .format si se pasan valores)."""
+    """UI text in the configured language (applies .format when values are given)."""
     s = STRINGS[LANG][key]
     return s.format(**kw) if kw else s
 
@@ -118,8 +123,8 @@ def log_error(msg):
     except Exception:
         pass
 
-# ── Señales ───────────────────────────────────────────────────────────────────
-_renderer = None   # referencia global para cierre limpio
+# ── Signals ───────────────────────────────────────────────────────────────────
+_renderer = None   # global reference for a clean shutdown
 
 def cleanup(sig, frame):
     global _renderer
@@ -133,12 +138,12 @@ def cleanup(sig, frame):
 signal.signal(signal.SIGTERM, cleanup)
 signal.signal(signal.SIGINT,  cleanup)
 
-# ── Touch resistivo ───────────────────────────────────────────────────────────
-TOUCH_EVENT = threading.Event()   # seteado por _touch_thread, consumido por main()
+# ── Resistive touch ───────────────────────────────────────────────────────────
+TOUCH_EVENT = threading.Event()   # set by _touch_thread, consumed by main()
 TOUCH_LOCK  = threading.Lock()
 
-# Calibracion ADS7846 -> pantalla 480x320. Ajustar estos limites si el boton
-# queda desplazado; el driver reporta raw 0..4095 en ambos ejes.
+# ADS7846 -> 480x320 screen calibration. Adjust these limits if the button
+# ends up offset; the driver reports raw 0..4095 on both axes.
 TOUCH_RAW_X_MIN = 0
 TOUCH_RAW_X_MAX = 4095
 TOUCH_RAW_Y_MIN = 0
@@ -179,12 +184,13 @@ action_message_until = 0.0
 pending_reboot_at = 0.0
 
 def _touch_thread():
-    """Lee /dev/input/event0 (ADS7846) y señaliza TOUCH_EVENT en cada toque.
-    Se reconecta automáticamente si el dispositivo desaparece temporalmente."""
+    """Reads /dev/input/event0 (ADS7846) and signals TOUCH_EVENT on every touch.
+    Reconnects by itself if the device disappears temporarily."""
     try:
         import evdev
     except ImportError:
-        log_error("evdev no instalado — touch desactivado (pip install evdev)")
+        log_error(tx("evdev no instalado — touch desactivado (pip install evdev)",
+                     "evdev not installed — touch disabled (pip install evdev)"))
         return
 
     last_err = None
@@ -207,12 +213,12 @@ def _touch_thread():
                 elif (event.type == evdev.ecodes.EV_KEY and
                         event.code == evdev.ecodes.BTN_TOUCH):
                     if event.value == 1 and not finger_down:
-                        # Flanco de subida — primer contacto
+                        # Rising edge — first contact
                         finger_down = True
                         press_pending = True
                         _update_touch_state(True, x_raw, y_raw)
                     elif event.value == 0:
-                        # Flanco de bajada — dedo levantado, permitir próximo toque
+                        # Falling edge — finger lifted, allow the next touch
                         finger_down = False
                         press_pending = False
                         _update_touch_state(False, x_raw, y_raw)
@@ -224,11 +230,11 @@ def _touch_thread():
                         press_pending = False
         except Exception as e:
             msg = repr(e)
-            if msg != last_err:          # registrar solo cuando cambia el error
+            if msg != last_err:          # log only when the error changes
                 log_error(f"touch: {msg}")
                 last_err = msg
-            _update_touch_state(False, None, None)   # no dejar un "dedo abajo" atascado
-            time.sleep(1)   # espera antes de reintentar la reconexión
+            _update_touch_state(False, None, None)   # do not leave a "finger down" stuck
+            time.sleep(1)   # wait before trying to reconnect
         finally:
             if dev is not None:
                 try:
@@ -285,7 +291,7 @@ def _touch_to_screen(x_raw, y_raw):
         y = max(0, min(FB_H - 1, y + TOUCH_Y_OFFSET))
     return x, y
 
-# ── Colores RGB888 ────────────────────────────────────────────────────────────
+# ── RGB888 colours ────────────────────────────────────────────────────────────
 NEGRO    = (0,   0,   0)
 VERDE    = (0,   255, 127)
 ROJO     = (255, 68,  68)
@@ -295,35 +301,35 @@ GRIS     = (136, 136, 136)
 SEP_COL  = (51,  51,  51)
 BAR_COL  = (17,  17,  17)
 
-# ── Config ────────────────────────────────────────────────────────────────────
+# ── Settings ──────────────────────────────────────────────────────────────────
 PIHOLE_PASSWORD = os.environ.get("PIHOLE_PASSWORD", "")
 OWM_API_KEY     = os.environ.get("OWM_API_KEY", "")
 OWM_CITY        = os.environ.get("OWM_CITY", "Lima,PE")
-PIHOLE_URL      = os.environ.get("PIHOLE_URL", "http://localhost:8089").rstrip("/")   # sin /api
+PIHOLE_URL      = os.environ.get("PIHOLE_URL", "http://localhost:8089").rstrip("/")   # without /api
 HOSTNAME        = socket.gethostname()
 
 NUM_PAGES          = 3
-NIGHT_START        = int(os.environ.get("NIGHT_START", "23"))   # hora local en que se pone en negro
-NIGHT_END          = int(os.environ.get("NIGHT_END", "6"))      # hora local en que se enciende
-NIGHT_WAKE_SECONDS = 30                                         # encendido temporal al tocar
+NIGHT_START        = int(os.environ.get("NIGHT_START", "23"))   # local hour at which the screen goes black
+NIGHT_END          = int(os.environ.get("NIGHT_END", "6"))      # local hour at which it turns back on
+NIGHT_WAKE_SECONDS = 30                                         # temporary wake-up on touch
 STATE_FILE         = "/var/lib/dashboard/state.json"
 BOOTS_LOG          = "/var/lib/dashboard/boots.log"
 BACKUP_DIR         = os.environ.get("BACKUP_DIR", "/mnt/ssd/backups")
 
 FB_W    = 480
 FB_H    = 320
-BAR_H   = 24          # barra inferior fija
-BODY_H  = FB_H - BAR_H  # 296 px de área útil
+BAR_H   = 24          # fixed bottom bar
+BODY_H  = FB_H - BAR_H  # 296 px of usable area
 
 
 # =============================================================================
-#  FBRenderer — escribe directamente a /dev/fb1 vía mmap
+#  FBRenderer — writes straight to /dev/fb1 through mmap
 # =============================================================================
 
 @lru_cache(maxsize=512)
 def _text_mask(font, text: str):
-    """Máscara de texto en caché (fuente, texto): pegar una máscara ya renderizada es
-    mucho más barato que volver a rasterizar el texto en cada cuadro."""
+    """Cached text mask (font, text): pasting an already rendered mask is much
+    cheaper than rasterising the text again on every frame."""
     if not text:
         return None
     pad = 4
@@ -344,23 +350,23 @@ class FBRenderer:
     FB_HEIGHT = 320
     FB_BPP    = 2                                  # bytes/pixel (16bpp RGB565)
     FB_SIZE   = FB_WIDTH * FB_HEIGHT * FB_BPP      # 307 200 bytes
-    FULL_REFRESH_S = 60    # refresco completo periódico por si el panel pierde algún dato
-    MERGE_GAP_ROWS = 6     # une bloques de filas cambiadas separados por pocas filas
+    FULL_REFRESH_S = 60    # periodic full refresh in case the panel drops some data
+    MERGE_GAP_ROWS = 6     # merges blocks of changed rows separated by only a few rows
 
     def __init__(self):
         self.fb   = open("/dev/fb1", "r+b")
         self.mm   = mmap.mmap(self.fb.fileno(), self.FB_SIZE)
         self.img  = Image.new("RGB", (self.FB_WIDTH, self.FB_HEIGHT), (0, 0, 0))
         self.draw = ImageDraw.Draw(self.img)
-        self.prev = None          # último cuadro RGB565 enviado (numpy)
+        self.prev = None          # last RGB565 frame sent (numpy)
         self.last_full = 0.0
         self.force_full = True
 
     def invalidate(self):
-        """Fuerza que el próximo flush reescriba todo el framebuffer."""
+        """Forces the next flush to rewrite the whole framebuffer."""
         self.force_full = True
 
-    # ── Primitivas de dibujo ─────────────────────────────────────────────────
+    # ── Drawing primitives ───────────────────────────────────────────────────
     def fill_rect(self, x, y, w, h, r, g, b):
         x1 = max(0, x)
         y1 = max(0, y)
@@ -373,7 +379,7 @@ class FBRenderer:
         self.draw.line([(x0, y0), (x1, y1)], fill=(r, g, b), width=width)
 
     def draw_text(self, x, y, text, font, r, g, b):
-        """Pega texto (máscara en caché) sobre la imagen PIL (buffer principal)."""
+        """Pastes text (cached mask) onto the PIL image (main buffer)."""
         text = str(text)
         cached = _text_mask(font, text)
         if cached is None:
@@ -387,7 +393,7 @@ class FBRenderer:
         self.draw.rectangle(
             [0, 0, self.FB_WIDTH - 1, self.FB_HEIGHT - 1], fill=(r, g, b))
 
-    # ── Flush: PIL Image → RGB565 → mmap (solo las filas que cambiaron) ─────
+    # ── Flush: PIL Image → RGB565 → mmap (changed rows only) ────────────────
     def flush(self):
         if np is None:
             return self._flush_full_python()
@@ -421,7 +427,7 @@ class FBRenderer:
         self.mm[off:off + len(data)] = data
 
     def _flush_full_python(self):
-        """Sin numpy: conversión en Python puro (~150 ms) y escritura completa."""
+        """Without numpy: pure Python conversion (~150 ms) and full write."""
         raw = self.img.tobytes()
         out = bytearray(self.FB_SIZE)
         for i in range(self.FB_WIDTH * self.FB_HEIGHT):
@@ -439,11 +445,11 @@ class FBRenderer:
 
 
 # =============================================================================
-#  Fuentes PIL
+#  PIL fonts
 # =============================================================================
 
 def _load_font(size: int) -> ImageFont.FreeTypeFont:
-    """Carga DejaVu Sans TTF; fallback a fuente bitmap por defecto."""
+    """Loads DejaVu Sans TTF; falls back to the default bitmap font."""
     candidates = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -476,12 +482,12 @@ def _tw_cached(font, text: str) -> int:
         return font.getsize(text)[0]   # Pillow < 9.2
 
 def _tw(font, text) -> int:
-    """Ancho en píxeles del texto renderizado (con caché: getbbox es caro en el Pi)."""
+    """Width in pixels of the rendered text (cached: getbbox is expensive on the Pi)."""
     return _tw_cached(font, str(text))
 
 @lru_cache(maxsize=1024)
 def _th(font, sample: str = "Ag0") -> int:
-    """Alto en píxeles (bounding box visual) del texto de muestra."""
+    """Height in pixels (visual bounding box) of the sample text."""
     try:
         bb = font.getbbox(sample)
         return bb[3] - bb[1]
@@ -489,19 +495,19 @@ def _th(font, sample: str = "Ag0") -> int:
         return font.getsize(sample)[1]
 
 
-# Alturas de fila con relleno vertical
+# Row heights with vertical padding
 ROW_HORA  = _th(FONT_HORA,  "09:00:00") + 8   # ≈ 56 px
 ROW_FECHA = _th(FONT_FECHA, "Miércoles") + 5   # ≈ 25 px
 ROW_DATO  = _th(FONT_DATO,  "0.0°C")    + 6   # ≈ 28 px
 ROW_SVC   = _th(FONT_DATO,  "ACTIVO")   + 4   # ≈ 26 px
 ROW_BAR   = _th(FONT_BAR,   "0/2")      + 4   # ≈ 21 px
 
-LBL_X = 6    # columna izquierda para etiquetas
-VAL_X = 110  # columna de valores
+LBL_X = 6    # left column for labels
+VAL_X = 110  # column for values
 
 
 # =============================================================================
-#  Helpers de renderizado
+#  Rendering helpers
 # =============================================================================
 
 def _hline(fb: FBRenderer, y: int):
@@ -531,12 +537,12 @@ def _label_row(fb: FBRenderer, y: int,
                label: str, value: str, vcolor: tuple,
                badge: tuple | None = None):
     """
-    Dibuja una fila de datos:
-      ETIQUETA (GRIS, pequeña, izq.)  |  VALOR (color, normal)  [BADGE (derecha)]
+    Draws a data row:
+      LABEL (GREY, small, left)  |  VALUE (colour, normal)  [BADGE (right)]
     """
     lh = _th(FONT_LABEL, label)
     vh = _th(FONT_DATO,  value)
-    # Centrar verticalmente la etiqueta respecto al valor
+    # Vertically centre the label against the value
     fb.draw_text(LBL_X, y + max(0, (vh - lh) // 2), label, FONT_LABEL, *GRIS)
     fb.draw_text(VAL_X, y, value, FONT_DATO, *vcolor)
     if badge:
@@ -681,7 +687,7 @@ def _draw_weather_icon(fb: FBRenderer, x: int, y: int, frame: int):
 def _draw_beagle(fb: FBRenderer, x: int, y: int, frame: int):
     ear = 1 if frame % 2 else 0
     blink = frame % 8 == 0
-    # cuerpo y cabeza pixel-art simple
+    # simple pixel-art body and head
     fb.fill_rect(x + 8, y + 18, 22, 12, 215, 170, 92)
     fb.fill_rect(x + 27, y + 13, 11, 12, 215, 170, 92)
     fb.fill_rect(x + 29, y + 10, 7, 5, 245, 236, 206)
@@ -779,7 +785,7 @@ def _draw_pet(fb: FBRenderer, x: int, y: int, frame: int):
 
 
 # =============================================================================
-#  Estado global
+#  Global state
 # =============================================================================
 
 net_local_iface = ""
@@ -795,18 +801,18 @@ pihole_blocked = 0
 pihole_pct     = 0.0
 pihole_ok      = False
 pihole_total   = 0
-top_clients    = []   # [(nombre, consultas)]
-top_blocked    = []   # [(dominio, bloqueos)]
+top_clients    = []   # [(name, queries)]
+top_blocked    = []   # [(domain, blocks)]
 top_updated    = 0.0
 loading_top    = False
 last_update_top = 0.0
 
-night_enabled  = True    # interruptor en pantalla (persistente en STATE_FILE)
-backlight_on   = None    # True = con contenido, False = en negro, None = desconocido
-wake_until     = 0.0     # encendido temporal durante la noche
+night_enabled  = True    # on-screen switch (persisted in STATE_FILE)
+backlight_on   = None    # True = showing content, False = black, None = unknown
+wake_until     = 0.0     # temporary wake-up during the night
 NIGHT_TOGGLE_RECT = (20, 254, 440, 36)
 
-clima_temp = None   # float o None si nunca se obtuvo
+clima_temp = None   # float, or None if never fetched
 clima_desc = ""
 loading_clima = False
 loading_pihole = False
@@ -821,9 +827,9 @@ reboots_24h     = 0
 ssd_used_gb     = 0.0
 ssd_tot_gb      = 0.0
 ssd_mounted     = False
-hw_throttled    = None    # entero de `vcgencmd get_throttled`; None si no se pudo leer
-backup_age_h    = None    # horas desde el último respaldo local; None si no hay ninguno
-backup_failed   = False   # la última línea del log de respaldos es un error
+hw_throttled    = None    # integer from `vcgencmd get_throttled`; None if it could not be read
+backup_age_h    = None    # hours since the latest local backup; None if there is none
+backup_failed   = False   # the last line of the backup log is an error
 
 svc_syncthing  = False
 svc_pihole_svc = False
@@ -844,11 +850,11 @@ current_page = 0
 
 
 # =============================================================================
-#  Fetchers de datos
+#  Data fetchers
 # =============================================================================
 
 def _iface_ip(iface: str):
-    """(ip, True) si la interfaz tiene IPv4 asignada, si no ("", False)."""
+    """(ip, True) if the interface has an IPv4 address, else ("", False)."""
     try:
         r = subprocess.run(
             ["ip", "addr", "show", iface],
@@ -883,8 +889,8 @@ _async_running = set()
 
 
 def run_async(name: str, fn):
-    """Ejecuta fn en un hilo (sin duplicarlo si la ejecución anterior sigue viva) para que
-    subprocesos o peticiones lentas no bloqueen el bucle de dibujo ni el touch."""
+    """Runs fn in a thread (without duplicating it while the previous run is alive) so
+    slow subprocesses or requests do not block drawing or touch."""
     if name in _async_running:
         return
     _async_running.add(name)
@@ -912,7 +918,7 @@ def fetch_network():
     global net_local_iface, net_local_ip, net_ts_ip
     global net_gw_ok, net_gw_ms, net_inet_ok, net_inet_ms
 
-    # Interfaz local: eth0 y, si no está activa, wlan0 (con enlace real, no solo IP asignada)
+    # Local interface: eth0 and, if not active, wlan0 (with a real link, not just an IP)
     local_iface, local_ip = "", ""
     for iface, label in (("eth0", "ETH"), ("wlan0", "WiFi")):
         if _iface_operstate_up(iface):
@@ -923,7 +929,7 @@ def fetch_network():
 
     ts_ip, ts_ok = _tailscale_ip()
 
-    # Gateway por defecto
+    # Default gateway
     gw = ""
     try:
         r = subprocess.run(
@@ -941,7 +947,7 @@ def fetch_network():
     gw_ok, gw_ms = _ping(gw) if gw else (False, 0.0)
     inet_ok, inet_ms = _ping("8.8.8.8")
 
-    # Asignar todo al final: el dibujo nunca ve un estado a medias
+    # Assign everything at the end: drawing never sees a half-updated state
     net_local_iface, net_local_ip = local_iface, local_ip
     net_ts_ip = ts_ip if ts_ok else ""
     net_gw_ok, net_gw_ms = gw_ok, gw_ms
@@ -949,7 +955,7 @@ def fetch_network():
 
 
 def _ping(ip: str):
-    """(alcanzable, ms)."""
+    """(reachable, ms)."""
     try:
         r = subprocess.run(
             ["ping", "-c", "1", "-W", "2", ip],
@@ -985,7 +991,7 @@ def pihole_auth():
 
 
 def _pihole_get(path: str):
-    """GET a la API de Pi-hole; si la sesión expiró (401), renueva el SID y reintenta una vez."""
+    """GET on the Pi-hole API; if the session expired (401), renews the SID and retries once."""
     for attempt in (1, 2):
         headers = {"X-FTL-SID": pihole_sid} if pihole_sid else {}
         req = urllib.request.Request(PIHOLE_URL + "/api" + path, headers=headers)
@@ -1095,8 +1101,8 @@ _SERVICE_UNITS = ("syncthing", "pihole-FTL", "tailscaled", "nanobot")
 
 
 def fetch_services():
-    """Estado de los servicios con UNA llamada a systemctl (antes: 3 procesos más dos
-    recorridos completos de /proc con psutil cada 5 s)."""
+    """Service state with ONE systemctl call (before: 3 processes plus two full
+    walks of /proc with psutil every 5 s)."""
     global svc_syncthing, svc_pihole_svc, svc_tailscale, svc_nanobot
     try:
         r = subprocess.run(["systemctl", "is-active", *_SERVICE_UNITS],
@@ -1147,9 +1153,9 @@ def fetch_hw():
 
 
 def throttle_warning(raw) -> str:
-    """Aviso corto según `vcgencmd get_throttled`, o "" si todo está bien. Bits 0/16:
-    subtensión (ahora / desde el arranque); 2/18: CPU limitada. Los bits 1/17/3/19
-    (frecuencia limitada por temperatura) son normales en una 3B+ a ~60 °C y no avisan."""
+    """Short warning from `vcgencmd get_throttled`, or "" when all is well. Bits 0/16:
+    undervoltage (now / since boot); 2/18: CPU limited. Bits 1/17/3/19 (frequency capped
+    by temperature) are normal on a 3B+ at ~60 °C and do not warn."""
     if raw is None:
         return ""
     if raw & 0x10001:
@@ -1160,7 +1166,7 @@ def throttle_warning(raw) -> str:
 
 
 def backup_age_hours(names, now: datetime.datetime):
-    """Horas desde el respaldo más reciente (carpetas AAAAMMDD-HHMMSS); None si no hay."""
+    """Hours since the most recent backup (YYYYMMDD-HHMMSS folders); None if there is none."""
     latest = None
     for name in names:
         try:
@@ -1175,7 +1181,7 @@ def backup_age_hours(names, now: datetime.datetime):
 
 
 def backup_status(age_h, failed: bool):
-    """(texto, color) para la línea de respaldo de la página 2."""
+    """(text, colour) for the backup line on page 2."""
     if failed:
         return tr("bk_err"), ROJO
     if age_h is None:
@@ -1185,7 +1191,7 @@ def backup_status(age_h, failed: bool):
 
 
 def fetch_health():
-    """Subtensión (vcgencmd) y estado de los respaldos. Se ejecuta en un hilo."""
+    """Undervoltage (vcgencmd) and backup state. Runs in a thread."""
     global hw_throttled, backup_age_h, backup_failed
     try:
         r = subprocess.run(["vcgencmd", "get_throttled"], capture_output=True, text=True, timeout=3)
@@ -1236,9 +1242,9 @@ def _in_night_window(now: datetime.datetime) -> bool:
 
 
 def _set_screen(fb: FBRenderer, on: bool):
-    """El backlight de este módulo va cableado a 3.3 V y ningún GPIO lo corta: de noche la
-    pantalla se deja en negro (un solo cuadro) y se deja de dibujar. Al despertar, el
-    render normal repinta todo."""
+    """This module's backlight is wired to 3.3 V and no GPIO cuts it: at night the screen is
+    left black (a single frame) and drawing stops. On wake-up the normal render repaints
+    everything."""
     global backlight_on
     if backlight_on == on:
         return
@@ -1253,8 +1259,8 @@ def fetch_reboots_24h():
     global reboots_24h
     count = 0
     cutoff = time.time() - 86400
-    # Fuente principal: /var/lib/dashboard/boots.log (persistente; journalctl solo ve
-    # el arranque actual porque /var/log es tmpfs en DietPi).
+    # Main source: /var/lib/dashboard/boots.log (persistent; journalctl only sees
+    # the current boot because /var/log is tmpfs on DietPi).
     try:
         with open(BOOTS_LOG) as f:
             for line in f:
@@ -1286,7 +1292,7 @@ def fetch_reboots_24h():
                     count += 1
             except Exception:
                 continue
-        # Si journald no conserva boots viejos, al menos cuenta el arranque actual.
+        # If journald keeps no old boots, at least count the current one.
         if count == 0 and time.time() - psutil.boot_time() <= 86400:
             count = 1
     except Exception as e:
@@ -1352,7 +1358,7 @@ def _start_action(button: dict, now_t: float):
 
 
 # =============================================================================
-#  Tablas de localización
+#  Localisation tables
 # =============================================================================
 
 DIAS  = STRINGS[LANG]["dias"]
@@ -1360,7 +1366,7 @@ MESES = STRINGS[LANG]["meses"]
 
 
 # =============================================================================
-#  Página 1 — Red, Clima y Estado
+#  Page 1 — Network, Weather and Status
 # =============================================================================
 
 def render_page1(fb: FBRenderer):
@@ -1368,7 +1374,7 @@ def render_page1(fb: FBRenderer):
     now = datetime.datetime.now(TZ) if TZ else datetime.datetime.now()
     anim_frame = int(time.time() * 2)
 
-    # ── Sección 1: Reloj y Clima ──────────────────────────────────────────────
+    # ── Section 1: Clock and weather ──────────────────────────────────────────
     y = 4
 
     _text_center(fb, y, now.strftime("%H:%M:%S"), FONT_HORA, BLANCO)
@@ -1395,7 +1401,7 @@ def render_page1(fb: FBRenderer):
 
     _hline(fb, y);  y += 5
 
-    # ── Sección 2: Conectividad local ─────────────────────────────────────────
+    # ── Section 2: Local connectivity ─────────────────────────────────────────
     ROW = ROW_DATO + 4
 
     if net_local_ip:
@@ -1413,7 +1419,7 @@ def render_page1(fb: FBRenderer):
 
     _hline(fb, y);  y += 5
 
-    # ── Sección 3: Diagnóstico de red ─────────────────────────────────────────
+    # ── Section 3: Network diagnostics ────────────────────────────────────────
     if net_gw_ok:
         _label_row(fb, y, "GATEWAY",  f"✓ OK ({net_gw_ms:.0f}ms)",   VERDE)
     else:
@@ -1440,7 +1446,7 @@ def render_page1(fb: FBRenderer):
 
 
 # =============================================================================
-#  Página 2 — Hardware y Servicios
+#  Page 2 — Hardware and Services
 # =============================================================================
 
 def render_page2(fb: FBRenderer):
@@ -1450,14 +1456,14 @@ def render_page2(fb: FBRenderer):
     active_id = active_action["id"] if active_action else None
     held_for = max(0.0, time.time() - active_action_started) if active_action else 0.0
 
-    # ── Sección 1: Hora pequeña (derecha) ─────────────────────────────────────
+    # ── Section 1: Small clock (right) ────────────────────────────────────────
     _text_right(fb, 5, now.strftime("%H:%M:%S"), FONT_FECHA, GRIS)
     y = 5 + ROW_FECHA + 2
     _hline(fb, y);  y += 5
 
     ROW = ROW_DATO + 1
 
-    # ── Sección 2: Hardware ────────────────────────────────────────────────────
+    # ── Section 2: Hardware ────────────────────────────────────────────────────
     temp_col = VERDE if hw_temp < 60 else AMARILLO if hw_temp <= 70 else ROJO
     _label_row(fb, y, "TEMP", f"{hw_temp:.1f}°C", temp_col)
     _draw_temp_graph(fb, 248, y - 2, 220, 44)
@@ -1469,7 +1475,7 @@ def render_page2(fb: FBRenderer):
                else VERDE)
     _label_row(fb, y, "RAM",
                f"{hw_ram_used_mib}MiB / {hw_ram_tot_mib}MiB", BLANCO)
-    # Barra RAM (debajo del texto)
+    # RAM bar (below the text)
     bar_y   = y + _th(FONT_DATO, "0MiB") + 2
     bar_w   = 200
     bar_h   = 8
@@ -1489,7 +1495,7 @@ def render_page2(fb: FBRenderer):
     fb.draw_text(190, y, str(reboots_24h), FONT_DATO, *rb_col)
     y += ROW
 
-    # ── Sección 3: Almacenamiento ──────────────────────────────────────────────
+    # ── Section 3: Storage ─────────────────────────────────────────────────────
     if ssd_mounted and ssd_tot_gb > 0:
         pct = ssd_used_gb * 100 / ssd_tot_gb
         _label_row(fb, y, "SSD",
@@ -1500,7 +1506,7 @@ def render_page2(fb: FBRenderer):
 
     _hline(fb, y);  y += 3
 
-    # ── Sección 4: Servicios ───────────────────────────────────────────────────
+    # ── Section 4: Services ────────────────────────────────────────────────────
     svc_items = [
         ("SYN", svc_syncthing, VERDE if svc_syncthing else ROJO, "OK" if svc_syncthing else "OFF"),
         ("PIH", svc_pihole_svc, VERDE if svc_pihole_svc else ROJO, "OK" if svc_pihole_svc else "OFF"),
@@ -1512,7 +1518,7 @@ def render_page2(fb: FBRenderer):
         fb.draw_text(x, y, f"{label}:{state}", FONT_BAR, *col)
         x += 112
 
-    # ── Respaldo y voltaje (libre mientras no haya mensaje de acción en y=205) ─
+    # ── Backup and voltage (free while there is no action message at y=205) ────
     btxt, bcol = backup_status(backup_age_h, backup_failed)
     fb.draw_text(8, 184, btxt, FONT_BAR, *bcol)
     warn = throttle_warning(hw_throttled)
@@ -1542,7 +1548,7 @@ def render_page2(fb: FBRenderer):
 
 
 # =============================================================================
-#  Página 3 — Pi-hole en detalle + interruptor de la pantalla negra nocturna
+#  Page 3 — Pi-hole in detail + night black-screen switch
 # =============================================================================
 
 def _ellipsize(font, text: str, max_w: int) -> str:
@@ -1554,7 +1560,7 @@ def _ellipsize(font, text: str, max_w: int) -> str:
 
 
 def _draw_top_list(fb: FBRenderer, y: int, items: list, bar_col: tuple, text_col: tuple):
-    """Filas con barra de fondo proporcional al valor más alto."""
+    """Rows with a background bar proportional to the highest value."""
     row_h = 20
     if not items:
         fb.draw_text(LBL_X + 2, y, tr("no_data"), FONT_BAR, *GRIS)
@@ -1580,7 +1586,7 @@ def _draw_night_toggle(fb: FBRenderer):
         fb.draw_line(x + w - 1 - i, y + i, x + w - 1 - i, y + h - 1 - i, *border)
     fb.draw_text(x + 12, y + 3, tr("night_title"), FONT_BAR, *BLANCO)
     fb.draw_text(x + 12, y + 19, tr("night_range", a=NIGHT_START, b=NIGHT_END), FONT_SMALL, *GRIS)
-    # interruptor tipo píldora
+    # pill-style switch
     pw, ph = 58, 24
     px, py = x + w - pw - 14, y + (h - ph) // 2
     fb.draw.rounded_rectangle([px, py, px + pw, py + ph], radius=ph // 2,
@@ -1595,7 +1601,7 @@ def _draw_night_toggle(fb: FBRenderer):
 def render_page3(fb: FBRenderer):
     fb.clear()
 
-    # ── Encabezado: resumen 24 h ──────────────────────────────────────────────
+    # ── Header: 24 h summary ──────────────────────────────────────────────────
     fb.draw_text(8, 4, "Pi-hole · 24 h", FONT_FECHA, *BLANCO)
     if pihole_ok:
         resumen = tr("ph_summary", n=pihole_total, p=pihole_pct)
@@ -1605,14 +1611,14 @@ def render_page3(fb: FBRenderer):
     y = 4 + ROW_FECHA + 3
     _hline(fb, y);  y += 4
 
-    # ── Top clientes ──────────────────────────────────────────────────────────
+    # ── Top clients ───────────────────────────────────────────────────────────
     fb.draw_text(LBL_X, y, tr("top_clients"), FONT_LABEL, *GRIS)
     y += 21
     _draw_top_list(fb, y, top_clients, (22, 46, 36), VERDE)
     y += 4 * 20 + 3
     _hline(fb, y);  y += 4
 
-    # ── Top dominios bloqueados ───────────────────────────────────────────────
+    # ── Top blocked domains ───────────────────────────────────────────────────
     fb.draw_text(LBL_X, y, tr("top_blocked"), FONT_LABEL, *GRIS)
     y += 21
     _draw_top_list(fb, y, top_blocked, (58, 28, 28), ROJO)
@@ -1625,17 +1631,17 @@ PAGES = [render_page1, render_page2, render_page3]
 
 
 # =============================================================================
-#  Loop principal
+#  Main loop
 # =============================================================================
 
-_last_drawn_second = -1     # forzar primer render
+_last_drawn_second = -1     # force the first render
 _last_anim_frame = -1
 _last_watchdog = 0.0
 _recent_errors = deque(maxlen=20)
 
 
 def _sd_notify(msg: str):
-    """Avisa a systemd (WatchdogSec) sin dependencias externas."""
+    """Notifies systemd (WatchdogSec) without external dependencies."""
     addr = os.environ.get("NOTIFY_SOCKET")
     if not addr:
         return
@@ -1650,7 +1656,7 @@ def _sd_notify(msg: str):
 
 
 def _tick(fb):
-    """Una iteración del bucle principal (aislada para poder capturar sus excepciones)."""
+    """One iteration of the main loop (isolated so its exceptions can be caught)."""
     global current_page, last_page_change
     global last_update_red, last_update_clima, last_update_pihole
     global last_pihole_auth, last_update_hw, last_update_reboots, last_update_services
@@ -1659,7 +1665,7 @@ def _tick(fb):
     global _last_drawn_second, _last_anim_frame, _last_watchdog
     now_t = time.time()
 
-    # ── Refrescos periódicos ──────────────────────────────────────────────
+    # ── Periodic refreshes ────────────────────────────────────────────────
     if now_t - last_update_red >= 5:
         run_async("fetch-network", fetch_network)
         last_update_red = now_t
@@ -1695,27 +1701,27 @@ def _tick(fb):
 
     force_draw = _handle_action_touch(now_t)
 
-    # ── Pantalla negra nocturna ──────────────────────────────────────────────────
+    # ── Night black screen ───────────────────────────────────────────────────────
     now_dt = datetime.datetime.now(TZ) if TZ else datetime.datetime.now()
     night_active = night_enabled and _in_night_window(now_dt)
     screen_on = (not night_active) or now_t < wake_until
     if not screen_on:
         _set_screen(fb, False)
     elif not backlight_on:
-        force_draw = True   # al encender, dibujar primero y encender después
+        force_draw = True   # when turning on, draw first and switch on afterwards
         fb.invalidate()
 
-    # ── Toque manual ──────────────────────────────────────────────────────
+    # ── Manual touch ──────────────────────────────────────────────────────
     if TOUCH_EVENT.is_set():
         TOUCH_EVENT.clear()
         if not screen_on:
-            # Pantalla apagada: el toque solo la despierta, no cambia de página
+            # Screen off: the touch only wakes it, it does not change page
             wake_until       = now_t + NIGHT_WAKE_SECONDS
             last_page_change = now_t
             force_draw       = True
         else:
             if night_active:
-                wake_until = now_t + NIGHT_WAKE_SECONDS   # prolongar mientras se usa
+                wake_until = now_t + NIGHT_WAKE_SECONDS   # extend while in use
             press = _touch_press_snapshot()
             button = _button_at(press["x"], press["y"]) if current_page == 1 else None
             if button:
@@ -1730,15 +1736,15 @@ def _tick(fb):
             else:
                 current_page      = (current_page + 1) % NUM_PAGES
                 last_page_change  = now_t
-                _last_drawn_second = -1   # forzar redibujado inmediato
+                _last_drawn_second = -1   # force an immediate redraw
 
-    # ── Cambio automático de página cada 10 s ─────────────────────────────
+    # ── Automatic page change every 10 s ──────────────────────────────────
     if now_t - last_page_change >= 10:
         current_page      = (current_page + 1) % NUM_PAGES
         last_page_change  = now_t
-        _last_drawn_second = -1   # forzar redibujado inmediato al cambiar página
+        _last_drawn_second = -1   # force an immediate redraw on page change
 
-    # ── Render — solo con pantalla encendida ──────────────────────────────
+    # ── Render — only with the screen on ──────────────────────────────────
     current_second = int(now_t)
     current_anim_frame = int(now_t * 2)
     if screen_on and (force_draw or current_second != _last_drawn_second or current_anim_frame != _last_anim_frame):
@@ -1766,7 +1772,7 @@ def main():
     fb = FBRenderer()
     _renderer = fb
 
-    # Carga inicial de todos los datos
+    # Initial load of all data
     pihole_auth()
     last_pihole_auth = time.time()
 
@@ -1795,7 +1801,7 @@ def main():
     last_update_health = time.time()
 
     last_page_change  = time.time()
-    # Thread de touch (daemon: muere solo cuando termina el proceso principal)
+    # Touch thread (daemon: dies only when the main process ends)
     threading.Thread(target=_touch_thread, daemon=True, name="touch").start()
 
     _sd_notify("READY=1")
@@ -1808,9 +1814,10 @@ def main():
             now = time.time()
             log_error(f"loop: {e!r}\n{traceback.format_exc()}")
             _recent_errors.append(now)
-            # Muchos errores seguidos: salir para que systemd reinicie el proceso limpio
+            # Many errors in a row: exit so systemd restarts a clean process
             if len(_recent_errors) >= 20 and now - _recent_errors[0] < 60:
-                log_error("demasiados errores en el bucle; saliendo para que systemd reinicie")
+                log_error(tx("demasiados errores en el bucle; saliendo para que systemd reinicie",
+                             "too many errors in the loop; exiting so systemd restarts it"))
                 sys.exit(1)
             time.sleep(0.5)
 
@@ -1822,47 +1829,47 @@ if __name__ == "__main__":
 #  TROUBLESHOOTING
 # =============================================================================
 
-# PANTALLA NEGRA / PERMISO DENEGADO:
-#   ls -la /dev/fb1                  → debe existir con permisos rw
-#   groups root                      → root ya tiene acceso
-#   # Si se ejecuta sin root:
+# BLACK SCREEN / PERMISSION DENIED:
+#   ls -la /dev/fb1                  → must exist with rw permissions
+#   groups root                      → root already has access
+#   # If run without root:
 #   sudo chmod 660 /dev/fb1
-#   sudo usermod -aG video TU_USUARIO
-#   # Verificar que el framebuffer funciona:
-#   cat /dev/urandom > /dev/fb1      → debe aparecer ruido de color
+#   sudo usermod -aG video YOUR_USER
+#   # Check that the framebuffer works:
+#   cat /dev/urandom > /dev/fb1      → colour noise should appear
 
-# ERROR mmap.mmap() / 'invalid argument':
-#   Verificar tamaño real del fb:
-#   cat /sys/class/graphics/fb1/virtual_size  → debe ser 480,320
-#   cat /sys/class/graphics/fb1/bits_per_pixel → debe ser 16
+# mmap.mmap() ERROR / 'invalid argument':
+#   Check the real size of the fb:
+#   cat /sys/class/graphics/fb1/virtual_size  → must be 480,320
+#   cat /sys/class/graphics/fb1/bits_per_pixel → must be 16
 
-# TEXTO NO APARECE (fuente no encontrada):
+# TEXT DOES NOT APPEAR (font not found):
 #   ls /usr/share/fonts/truetype/dejavu/
 #   sudo apt install -y fonts-dejavu-core
-#   # Fuente bitmap de fallback activa si no hay TTF — texto muy pequeño pero visible
+#   # A fallback bitmap font is used without TTF — very small but visible text
 
-# PIL NO INSTALADO:
+# PIL NOT INSTALLED:
 #   sudo apt install -y python3-pil
 #   python3 -c "from PIL import Image; print('PIL OK')"
 
-# NUMPY NO DISPONIBLE (flush lento ~150 ms):
-#   sudo apt install -y python3-numpy   ← recomendado, mejora flush a ~2 ms
+# NUMPY NOT AVAILABLE (slow flush, ~150 ms):
+#   sudo apt install -y python3-numpy   ← recommended, brings flush down to ~2 ms
 #   python3 -c "import numpy; print('numpy OK')"
 
-# PI-HOLE CAÍDO:
+# PI-HOLE DOWN:
 #   curl -s -X POST http://localhost:8089/api/auth \
-#     -H "Content-Type: application/json" -d '{"password":"TU_PASSWORD"}'
-#   ss -tlnp | grep FTL              → debe escuchar en :8089
+#     -H "Content-Type: application/json" -d '{"password":"YOUR_PASSWORD"}'
+#   ss -tlnp | grep FTL              → should listen on :8089
 
-# CLIMA NO DISPONIBLE:
-#   curl "http://api.openweathermap.org/data/2.5/weather?q=Lima,PE&appid=TU_KEY&units=metric"
-#   Las keys nuevas de OWM tardan hasta 2 horas en activarse
+# WEATHER NOT AVAILABLE:
+#   curl "http://api.openweathermap.org/data/2.5/weather?q=Lima,PE&appid=YOUR_KEY&units=metric"
+#   New OWM keys take up to 2 hours to activate
 
-# IMAGEN ROTADA:
+# ROTATED IMAGE:
 #   sudo nano /boot/firmware/config.txt
-#   Buscar dtoverlay=piscreen y cambiar rotate=270 por rotate=90, 180 o 0
+#   Find dtoverlay=piscreen and change rotate=270 to rotate=90, 180 or 0
 #   sudo reboot -f
 
-# SSD NO MONTADO:
-#   lsblk                            → verificar dispositivo
-#   mount | grep ssd                 → verificar punto de montaje /mnt/ssd
+# SSD NOT MOUNTED:
+#   lsblk                            → check the device
+#   mount | grep ssd                 → check the /mnt/ssd mount point

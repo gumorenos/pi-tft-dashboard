@@ -1,5 +1,5 @@
 [Unit]
-Description=Monitor del Pi con avisos ntfy
+Description=Pi monitor with ntfy alerts
 After=network-online.target
 
 [Service]

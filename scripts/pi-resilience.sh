@@ -1,4 +1,8 @@
 #!/bin/bash
+# Restarts critical services that are down. Log language: PI_LANG=es|en in /etc/pi-lang.env.
+if [ -z "${PI_LANG:-}" ] && [ -f /etc/pi-lang.env ]; then . /etc/pi-lang.env; fi
+tx() { if [ "${PI_LANG:-es}" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }   # tx "español" "english"
+
 LOG="/var/log/pi-resilience.log"
 MAX_LOG=500000
 
@@ -11,29 +15,29 @@ rotate_log() {
 check_and_restart() {
     SERVICE=$1
     if ! systemctl is-active --quiet "$SERVICE"; then
-        echo "$(date): $SERVICE caído, reiniciando..." >> $LOG
+        echo "$(date): $SERVICE $(tx "caído, reiniciando..." "is down, restarting...")" >> $LOG
         systemctl restart "$SERVICE"
         sleep 3
         if systemctl is-active --quiet "$SERVICE"; then
-            echo "$(date): $SERVICE recuperado OK" >> $LOG
+            echo "$(date): $SERVICE $(tx "recuperado OK" "recovered OK")" >> $LOG
         else
-            echo "$(date): $SERVICE no se pudo recuperar" >> $LOG
+            echo "$(date): $SERVICE $(tx "no se pudo recuperar" "could not be recovered")" >> $LOG
         fi
     fi
 }
 
 rotate_log
 
-# Servicios críticos — en orden de dependencia
+# Critical services — in dependency order
 check_and_restart pihole-FTL
 check_and_restart unbound
 check_and_restart tailscaled
 
-# Verificar que Pi-hole responde DNS
+# Check that Pi-hole answers DNS
 if ! dig +short +time=2 google.com @127.0.0.1 > /dev/null 2>&1; then
-    echo "$(date): DNS no responde, reiniciando pihole-FTL..." >> $LOG
+    echo "$(date): $(tx "DNS no responde, reiniciando pihole-FTL..." "DNS is not responding, restarting pihole-FTL...")" >> $LOG
     systemctl restart pihole-FTL
 fi
 
-# Verificar DHCP — si pihole-FTL está activo el DHCP está activo
-# No hay acción adicional necesaria
+# DHCP: if pihole-FTL is active, DHCP is active
+# No further action needed

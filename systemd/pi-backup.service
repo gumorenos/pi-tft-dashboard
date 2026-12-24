@@ -1,5 +1,5 @@
 [Unit]
-Description=Respaldo de configuración del Pi
+Description=Pi configuration backup
 RequiresMountsFor=/mnt/ssd
 
 [Service]
