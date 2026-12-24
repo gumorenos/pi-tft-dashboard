@@ -67,7 +67,9 @@ fi
 
 if [ "$BACKUP" -eq 1 ]; then
     echo "== $(tx "Respaldo diario" "Daily backup")"
-    install -m 755 scripts/pi-backup.sh /usr/local/bin/pi-backup.sh
+    apt-get install -y age git
+    # pi-backup-push.sh does nothing until /etc/pi-backup.env exists
+    install -m 755 scripts/pi-backup.sh scripts/pi-backup-push.sh scripts/pi-notify.sh /usr/local/bin/
     install -m 644 systemd/pi-backup.service systemd/pi-backup.timer /etc/systemd/system/
     systemctl daemon-reload
     systemctl enable --now pi-backup.timer
@@ -75,7 +77,11 @@ fi
 
 if [ "$ALERTS" -eq 1 ]; then
     echo "== $(tx "Alertas ntfy" "ntfy alerts")"
-    install -m 755 scripts/pi-notify.sh scripts/pi-monitor.sh /usr/local/bin/
+    apt-get install -y bind9-dnsutils curl iputils-ping cron
+    install -m 755 scripts/pi-notify.sh scripts/pi-monitor.sh scripts/pi-resilience.sh scripts/pi-ssh-notify.sh /usr/local/bin/
+    # Restarts failed services every 2 minutes (skipped if root's crontab already runs it)
+    crontab -l 2>/dev/null | grep -q pi-resilience || \
+        echo '*/2 * * * * root /usr/local/bin/pi-resilience.sh' > /etc/cron.d/pi-resilience
     install -m 644 systemd/pi-monitor.service systemd/pi-monitor.timer /etc/systemd/system/
     if [ ! -f /etc/pi-alert.env ]; then
         install -m 600 -o root -g root pi-alert.env.example /etc/pi-alert.env
@@ -87,6 +93,8 @@ if [ "$ALERTS" -eq 1 ]; then
     systemctl enable --now pi-monitor.timer
     /usr/local/bin/pi-notify.sh "$(tx "Alertas activadas" "Alerts enabled")" "$(tx "El monitor del Pi está funcionando." "The Pi monitor is running.")" default white_check_mark \
         || echo "   $(tx "(no se pudo enviar el aviso de prueba)" "(the test alert could not be sent)")"
+    echo "   $(tx "Aviso de sesiones SSH (opcional): añade a /etc/pam.d/sshd la línea" "SSH login alerts (optional): add this line to /etc/pam.d/sshd"):"
+    echo "   session optional pam_exec.so quiet /usr/local/bin/pi-ssh-notify.sh"
 fi
 
 if [ "$JOURNAL" -eq 1 ]; then

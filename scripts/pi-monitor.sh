@@ -51,11 +51,18 @@ check() {
     fi
 }
 
+installed() { systemctl cat "$1" >/dev/null 2>&1; }
+# DNS checks (and the rescue reboot) need both Pi-hole and dig: without them they are skipped
+dns_checks=0; installed pihole-FTL && command -v dig >/dev/null 2>&1 && dns_checks=1
+
 # --- Network and DNS ---------------------------------------------------------
 # dig +short prints timeout errors on stdout: lines starting with ";" are discarded
-ok=0; dig +short +time=2 +tries=1 google.com @"$PIHOLE_DNS" 2>/dev/null | grep -v '^;' | grep -q . && ok=1
-dns_ok=$ok
-check dns "$ok" "$(tx "Pi-hole no resuelve DNS" "Pi-hole is not resolving DNS")" "$(tx "El DNS local ($PIHOLE_DNS) no responde. Los equipos de la casa pueden quedarse sin internet." "Local DNS ($PIHOLE_DNS) is not responding. Devices at home may lose internet access.")"
+dns_ok=1
+if [ "$dns_checks" = 1 ]; then
+    ok=0; dig +short +time=2 +tries=1 google.com @"$PIHOLE_DNS" 2>/dev/null | grep -v '^;' | grep -q . && ok=1
+    dns_ok=$ok
+    check dns "$ok" "$(tx "Pi-hole no resuelve DNS" "Pi-hole is not resolving DNS")" "$(tx "El DNS local ($PIHOLE_DNS) no responde. Los equipos de la casa pueden quedarse sin internet." "Local DNS ($PIHOLE_DNS) is not responding. Devices at home may lose internet access.")"
+fi
 
 ok=0; { ping -c1 -W2 1.1.1.1 >/dev/null 2>&1 || ping -c1 -W2 8.8.8.8 >/dev/null 2>&1; } && ok=1
 inet_ok=$ok
@@ -65,7 +72,9 @@ check internet "$ok" "$(tx "Sin internet" "No internet")" "$(tx "El Pi no alcanz
 # Problem = Pi-hole does not answer at all (timeout) or does not resolve although there is internet.
 # If the ISP is down (no internet) it does NOT reboot: not the Pi's fault.
 problem=0
-if ! dig +time=2 +tries=1 pi.hole @"$PIHOLE_DNS" 2>/dev/null | grep -q "status:"; then
+if [ "$dns_checks" = 0 ]; then
+    :
+elif ! dig +time=2 +tries=1 pi.hole @"$PIHOLE_DNS" 2>/dev/null | grep -q "status:"; then
     problem=1; why="$(tx "Pi-hole no contesta consultas" "Pi-hole does not answer queries")"
 elif [ "$dns_ok" = 0 ] && [ "$inet_ok" = 1 ]; then
     problem=1; why="$(tx "Pi-hole no resuelve nombres aunque hay internet" "Pi-hole does not resolve names although there is internet")"
@@ -97,6 +106,7 @@ fi
 
 # --- Services ----------------------------------------------------------------
 for s in pihole-FTL unbound tailscaled syncthing dashboard; do
+    installed "$s" || continue
     ok=0; systemctl is-active --quiet "$s" && ok=1
     check "svc-$s" "$ok" "$(tx "Servicio caído" "Service down"): $s" "$(tx "El servicio $s no está activo (el script de resiliencia intenta reiniciarlo)." "Service $s is not active (the resilience script tries to restart it).")"
 done
@@ -113,10 +123,12 @@ thr=$(vcgencmd get_throttled 2>/dev/null | cut -d= -f2)
 if [ -n "$thr" ]; then
     ok=1; [ $(( thr & 0x10001 )) -ne 0 ] && ok=0
     check undervolt "$ok" "$(tx "Voltaje bajo en la alimentación" "Low power supply voltage")" "$(tx "El Pi detectó subtensión (get_throttled=$thr). Revisa la fuente y el cable USB: es una causa típica de reinicios sin explicación." "The Pi detected undervoltage (get_throttled=$thr). Check the power supply and USB cable: a typical cause of unexplained reboots.")"
-    # History on disk (survives reboots): one line for each change of get_throttled
-    if [ "$thr" != "$(cat "$STATE/throttled.last" 2>/dev/null)" ]; then
+    # History on disk (survives reboots). The temperature bits toggle every few minutes, so a line
+    # is added only when undervoltage (bit 0) or a "since boot" bit (16-19) changes.
+    key=$(( thr & 0xF0001 ))
+    if [ "$key" != "$(cat "$STATE/throttled.last" 2>/dev/null)" ]; then
         echo "$(date '+%F_%T') throttled=$thr temp=${t}C" >> "$HEALTH"
-        echo "$thr" > "$STATE/throttled.last"
+        echo "$key" > "$STATE/throttled.last"
         tail -n 200 "$HEALTH" > "$HEALTH.tmp" && mv -f "$HEALTH.tmp" "$HEALTH"
     fi
 fi
@@ -125,26 +137,37 @@ pct=$(df --output=pcent / | tail -1 | tr -dc '0-9')
 ok=1; [ "${pct:-0}" -ge "$DISK_MAX" ] && ok=0
 check disk-root "$ok" "$(tx "Tarjeta SD casi llena" "SD card almost full")" "$(tx "La partición raíz está al ${pct}%." "The root partition is at ${pct}%.")"
 
+backups=0; systemctl is-enabled --quiet pi-backup.timer 2>/dev/null && backups=1
 if mountpoint -q /mnt/ssd; then
     pct=$(df --output=pcent /mnt/ssd | tail -1 | tr -dc '0-9')
     ok=1; [ "${pct:-0}" -ge "$DISK_MAX" ] && ok=0
     check disk-ssd "$ok" "$(tx "SSD casi lleno" "SSD almost full")" "$(tx "El SSD está al ${pct}%." "The SSD is at ${pct}%.")"
-    ok=0; find /mnt/ssd/backups -mindepth 1 -maxdepth 1 -type d -name '20??????-??????' -mmin -3000 2>/dev/null | grep -q . && ok=1
-    # a backup is only required if the Pi has been up for more than 2 days or one already exists
-    [ "$ok" = 0 ] && ! find /mnt/ssd/backups -mindepth 1 -maxdepth 1 -type d -name '20??????-??????' 2>/dev/null | grep -q . && [ "$(cut -d. -f1 /proc/uptime)" -lt 172800 ] && ok=1
-    check backup "$ok" "$(tx "Respaldo atrasado" "Backup overdue")" "$(tx "No hay un respaldo de las últimas 50 horas en /mnt/ssd/backups." "There is no backup from the last 50 hours in /mnt/ssd/backups.")"
-else
+    if [ "$backups" = 1 ]; then
+        ok=0; find /mnt/ssd/backups -mindepth 1 -maxdepth 1 -type d -name '20??????-??????' -mmin -3000 2>/dev/null | grep -q . && ok=1
+        # a backup is only required if the Pi has been up for more than 2 days or one already exists
+        [ "$ok" = 0 ] && ! find /mnt/ssd/backups -mindepth 1 -maxdepth 1 -type d -name '20??????-??????' 2>/dev/null | grep -q . && [ "$(cut -d. -f1 /proc/uptime)" -lt 172800 ] && ok=1
+        check backup "$ok" "$(tx "Respaldo atrasado" "Backup overdue")" "$(tx "No hay un respaldo de las últimas 50 horas en /mnt/ssd/backups." "There is no backup from the last 50 hours in /mnt/ssd/backups.")"
+    fi
+elif [ "$backups" = 1 ] || grep -qs "[[:space:]]/mnt/ssd[[:space:]]" /etc/fstab; then
     check disk-ssd 0 "$(tx "SSD no montado" "SSD not mounted")" "$(tx "/mnt/ssd no está montado." "/mnt/ssd is not mounted.")"
 fi
 
 # --- Reboot detected ---------------------------------------------------------
-if [ -s "$BOOTS" ]; then
+# pi-bootlog runs before the clock is synced (no RTC: it starts from the last saved hour), so the
+# boot time is recalculated here, once there is internet and therefore time sync.
+if [ -s "$BOOTS" ] && [ "$inet_ok" = 1 ] && [ "$(cut -d. -f1 /proc/uptime)" -ge 180 ]; then
     last=$(tail -n1 "$BOOTS")
     ep=${last%% *}
     done_ep=$(cat "$BOOT_MARK" 2>/dev/null)
     if [ -z "$done_ep" ]; then
         echo "$ep" > "$BOOT_MARK"          # first run: just record it
     elif [ "$ep" != "$done_ep" ]; then
+        real_ep=$(( $(date +%s) - $(cut -d. -f1 /proc/uptime) ))
+        if [ $((real_ep - ep)) -gt 60 ]; then
+            ep=$real_ep
+            sed -i "\$s/^[0-9]* [^ ]*/$ep $(date -d "@$ep" '+%F_%T')/" "$BOOTS"
+            last=$(tail -n1 "$BOOTS")
+        fi
         boot_time=$(date -d "@$ep" '+%H:%M')
         cause="$(tx "corte de luz, reinicio manual o botón" "power cut, manual reboot or button")"
         case "$last" in *"wdt=0 "*) ;; *"wdt=-"*) ;; *) cause="$(tx "reinicio forzado por el watchdog de hardware" "forced reboot by the hardware watchdog")" ;; esac

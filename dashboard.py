@@ -17,6 +17,7 @@ import mmap
 import traceback
 import urllib.request
 import urllib.error
+import urllib.parse
 import datetime
 import threading
 import math
@@ -651,13 +652,13 @@ def _draw_spinner(fb: FBRenderer, cx: int, cy: int, frame: int):
 
 
 def _weather_kind():
-    text = (clima_desc or "").lower()
-    if any(w in text for w in ("lluv", "rain", "drizzle", "torment")):
+    """Icon for the OpenWeatherMap condition id (independent of the description language)."""
+    if 200 <= clima_code < 600:                 # thunderstorm, drizzle, rain
         return "rain"
-    if any(w in text for w in ("nube", "cloud", "cubierto")):
-        return "cloud"
-    if any(w in text for w in ("algo", "parcial", "dispers")):
+    if clima_code in (801, 802):                # few / scattered clouds
         return "partly"
+    if 600 <= clima_code < 800 or clima_code > 802:   # snow, fog, overcast
+        return "cloud"
     return "sun"
 
 
@@ -814,6 +815,7 @@ NIGHT_TOGGLE_RECT = (20, 254, 440, 36)
 
 clima_temp = None   # float, or None if never fetched
 clima_desc = ""
+clima_code = 0      # OpenWeatherMap condition id, used to pick the icon
 loading_clima = False
 loading_pihole = False
 
@@ -1065,19 +1067,23 @@ def fetch_pihole_async():
     threading.Thread(target=worker, daemon=True, name="fetch-pihole").start()
 
 
+def _weather_url() -> str:
+    """OpenWeatherMap request URL. The parameters are encoded: city names may contain spaces."""
+    query = urllib.parse.urlencode(
+        {"q": OWM_CITY, "appid": OWM_API_KEY, "units": "metric", "lang": tr("owm_lang")})
+    return "https://api.openweathermap.org/data/2.5/weather?" + query
+
+
 def fetch_clima():
-    global clima_temp, clima_desc
+    global clima_temp, clima_desc, clima_code
     if not OWM_API_KEY:
         return
     try:
-        url = (
-            f"http://api.openweathermap.org/data/2.5/weather"
-            f"?q={OWM_CITY}&appid={OWM_API_KEY}&units=metric&lang={tr('owm_lang')}"
-        )
-        with urllib.request.urlopen(url, timeout=3) as resp:
+        with urllib.request.urlopen(_weather_url(), timeout=3) as resp:
             data       = json.loads(resp.read().decode())
             clima_temp = data["main"]["temp"]
             clima_desc = data["weather"][0]["description"].capitalize()
+            clima_code = int(data["weather"][0].get("id", 0))
     except Exception as e:
         log_error(f"fetch_clima: {e}")
 
@@ -1144,6 +1150,8 @@ def fetch_hw():
         log_error(f"hw_uptime: {e}")
 
     try:
+        if not os.path.ismount("/mnt/ssd"):     # an empty mount point would report the SD card
+            raise OSError("not mounted")
         st          = os.statvfs("/mnt/ssd")
         ssd_tot_gb  = st.f_blocks * st.f_frsize / (1024 ** 3)
         ssd_used_gb = (st.f_blocks - st.f_bavail) * st.f_frsize / (1024 ** 3)

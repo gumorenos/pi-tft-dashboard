@@ -14,6 +14,7 @@ rotate_log() {
 
 check_and_restart() {
     SERVICE=$1
+    systemctl cat "$SERVICE" >/dev/null 2>&1 || return 0
     if ! systemctl is-active --quiet "$SERVICE"; then
         echo "$(date): $SERVICE $(tx "caído, reiniciando..." "is down, restarting...")" >> $LOG
         systemctl restart "$SERVICE"
@@ -34,7 +35,8 @@ check_and_restart unbound
 check_and_restart tailscaled
 
 # Check that Pi-hole answers DNS
-if ! dig +short +time=2 google.com @127.0.0.1 > /dev/null 2>&1; then
+if command -v dig >/dev/null 2>&1 && systemctl cat pihole-FTL >/dev/null 2>&1 \
+    && ! dig +short +time=2 google.com @127.0.0.1 > /dev/null 2>&1; then
     echo "$(date): $(tx "DNS no responde, reiniciando pihole-FTL..." "DNS is not responding, restarting pihole-FTL...")" >> $LOG
     systemctl restart pihole-FTL
 fi

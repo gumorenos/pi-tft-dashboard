@@ -88,5 +88,10 @@ if [ "$FAIL" -eq 0 ]; then
     fi
     exit 0
 fi
-log "$(tx "FALLÓ" "FAILED") $STAMP"
+# Renamed so that neither the dashboard, the monitor, the upload nor the rotation count it
+mv "$DIR" "$DIR.failed"
+log "ERROR: $(tx "FALLÓ" "FAILED") $STAMP"
+find "$DEST_ROOT" -mindepth 1 -maxdepth 1 -type d -name '20??????-??????.failed' | sort | head -n -3 | xargs -r rm -rf
+[ -x /usr/local/bin/pi-notify.sh ] && /usr/local/bin/pi-notify.sh "⚠️ $(tx "Falló el respaldo" "Backup failed")" \
+    "$(tx "El respaldo de hoy no se completó. Revisa $LOG." "Today's backup did not complete. Check $LOG.")" high warning
 exit 1

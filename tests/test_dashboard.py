@@ -199,6 +199,28 @@ class Pets(unittest.TestCase):
         self.assertIn(d.PET, self.PETS + ("none",))
 
 
+class Weather(unittest.TestCase):
+    def test_icon_by_condition_id(self):
+        cases = {800: "sun", 801: "partly", 802: "partly", 803: "cloud", 804: "cloud",
+                 741: "cloud", 600: "cloud", 500: "rain", 310: "rain", 201: "rain", 0: "sun"}
+        for code, kind in cases.items():
+            with mock.patch.object(d, "clima_code", code):
+                self.assertEqual(d._weather_kind(), kind, code)
+
+    def test_city_with_spaces_is_encoded(self):
+        with mock.patch.object(d, "OWM_CITY", "Buenos Aires,AR"), mock.patch.object(d, "OWM_API_KEY", "k"):
+            url = d._weather_url()
+        self.assertTrue(url.startswith("https://"))
+        self.assertIn("q=Buenos+Aires%2CAR", url)
+
+
+class Storage(unittest.TestCase):
+    def test_unmounted_ssd_is_not_reported_as_the_sd_card(self):
+        with mock.patch.object(d.os.path, "ismount", return_value=False):
+            d.fetch_hw()
+        self.assertFalse(d.ssd_mounted)
+
+
 class Misc(unittest.TestCase):
     def test_age_text(self):
         now = time.time()

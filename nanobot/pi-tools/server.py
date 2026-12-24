@@ -107,6 +107,8 @@ def pi_status() -> dict:
     disks = {}
     for name, path in (("sd", "/"), ("ssd", "/mnt/ssd")):
         try:
+            if name == "ssd" and not os.path.ismount(path):
+                raise OSError("not mounted")
             u = shutil.disk_usage(path)
             disks[name] = {"used_gb": round(u.used / 1e9, 1), "total_gb": round(u.total / 1e9, 1),
                            "pct": round(100 * u.used / u.total)}

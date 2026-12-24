@@ -66,10 +66,10 @@ journalctl -u dashboard -f
 |---|---|
 | (ninguna) | Dependencias, `/root/dashboard.py` y el servicio `dashboard` |
 | `--lang es\|en` | Idioma de la pantalla y de los mensajes (se guarda en `/etc/pi-lang.env`) |
-| `--backup` | Respaldo diario de la configuración en `/mnt/ssd/backups` |
+| `--backup` | Respaldo diario de la configuración en `/mnt/ssd/backups` y la subida cifrada (inactiva hasta crear `/etc/pi-backup.env`) |
 | `--bootlog` | Registro de arranques en `/var/lib/dashboard/boots.log` |
 | `--watchdog` | Watchdog de hardware vía systemd (ver más abajo) |
-| `--alerts` | Avisos push por ntfy (monitor cada minuto) |
+| `--alerts` | Avisos push por ntfy (monitor cada minuto), script de resiliencia (cada 2 min) y el script de aviso SSH (se activa a mano) |
 | `--journal` | Journal de systemd en disco, para ver los logs de arranques anteriores (ver más abajo) |
 | `--all` | Todo lo anterior |
 
@@ -115,6 +115,8 @@ Si existe `/etc/pi-backup.env` (plantilla `pi-backup.env.example`), `scripts/pi-
 
 Guía completa de descifrado y restauración: [docs/RESTAURAR.md](docs/RESTAURAR.md) (English: [docs/RESTORE.md](docs/RESTORE.md)).
 
+Si un respaldo falla, su carpeta se renombra a `*.failed` (no cuenta como respaldo y no se sube; se conservan las 3 últimas), la pantalla muestra "RESPALDO: error" y llega un aviso por ntfy si está configurado.
+
 Conserva las últimas 14 copias locales y registra el resultado en `/mnt/ssd/backups/backup.log`. Los respaldos contienen secretos (permisos 700/600). El SSD está en el mismo equipo: para protegerte de un fallo del Pi conviene copiar esa carpeta a otro equipo.
 
 Ejecutar a mano: `sudo /usr/local/bin/pi-backup.sh`. Ver el siguiente: `systemctl list-timers pi-backup.timer`.
@@ -123,7 +125,7 @@ Ejecutar a mano: `sudo /usr/local/bin/pi-backup.sh`. Ver el siguiente: `systemct
 
 DietPi monta `/var/log` en RAM (tmpfs), así que los logs se pierden al reiniciar y `journalctl` solo ve el arranque actual. Por eso un watchdog mal configurado es difícil de diagnosticar.
 
-Aquí el watchdog de hardware lo maneja **systemd** (`systemd/watchdog.conf`, `RuntimeWatchdogSec=30`). Solo reinicia el Pi si el sistema se cuelga por completo y **no prueba servicios**, así que una falla de Pi-hole u otro servicio nunca provoca un bucle de reinicios. Los servicios caídos los recupera `scripts/pi-resilience.sh` (reinicia el servicio, no el equipo), programado en el cron de root: `*/2 * * * * /usr/local/bin/pi-resilience.sh`.
+Aquí el watchdog de hardware lo maneja **systemd** (`systemd/watchdog.conf`, `RuntimeWatchdogSec=30`). Solo reinicia el Pi si el sistema se cuelga por completo y **no prueba servicios**, así que una falla de Pi-hole u otro servicio nunca provoca un bucle de reinicios. Los servicios caídos los recupera `scripts/pi-resilience.sh` (reinicia el servicio, no el equipo), que `install.sh --alerts` instala y programa cada 2 minutos (`/etc/cron.d/pi-resilience`, salvo que ya esté en el cron de root). Ignora los servicios que no estén instalados.
 
 Evita el demonio `watchdog` de Debian con pruebas de `pidfile`, `ping` o carga: si esa condición falla en el arranque, reinicia una y otra vez.
 
@@ -133,7 +135,7 @@ Para volver atrás: borrar `/etc/systemd/system.conf.d/watchdog.conf`, `systemct
 
 `scripts/pi-bootlog.sh` (servicio `pi-bootlog`) añade una línea por arranque a `/var/lib/dashboard/boots.log`: fecha, `wdt=` (distinto de 0 si el último reinicio lo provocó el watchdog) y `throttled=` (subvoltaje o límite térmico). El dashboard usa este archivo para "REINICIOS 24H".
 
-`pi-monitor.sh` añade además `/var/lib/dashboard/health.log`: una línea cada vez que cambia `vcgencmd get_throttled` (con la temperatura), y avisa por ntfy una vez por arranque si hubo subtensión (bits 0/16). La limitación de frecuencia por temperatura (bits 1/17) es normal en una 3B+ a ~60 °C y no avisa.
+`pi-monitor.sh` añade además `/var/lib/dashboard/health.log`: una línea cuando cambia la subtensión o alguno de los avisos "desde el arranque" de `vcgencmd get_throttled` (con la temperatura), y avisa por ntfy una vez por arranque si hubo subtensión (bits 0/16). La limitación de frecuencia por temperatura (bits 1/17) es normal en una 3B+ a ~60 °C y no avisa.
 
 ## Journal persistente
 
@@ -152,7 +154,7 @@ python3 -m unittest discover -s tests -v
 [ntfy](https://ntfy.sh) envía notificaciones push al celular por HTTP, sin cuenta ni bots. `--alerts` instala:
 
 - `scripts/pi-notify.sh "Título" "Mensaje" [prioridad] [tags]`: envía un aviso.
-- `scripts/pi-monitor.sh` (timer `pi-monitor.timer`, cada minuto): avisa cuando algo falla dos veces seguidas y cuando se recupera. Vigila DNS de Pi-hole, internet, servicios (`pihole-FTL`, `unbound`, `tailscaled`, `syncthing`, `dashboard`), temperatura (75 °C), SD y SSD llenos, SSD sin montar, respaldo atrasado y reinicios del Pi (indica si lo causó el watchdog). Si un aviso no se pudo entregar (por ejemplo sin internet), lo envía cuando vuelve la conexión.
+- `scripts/pi-monitor.sh` (timer `pi-monitor.timer`, cada minuto): avisa cuando algo falla dos veces seguidas y cuando se recupera. Vigila DNS de Pi-hole, internet, servicios (`pihole-FTL`, `unbound`, `tailscaled`, `syncthing`, `dashboard`), temperatura (75 °C), SD y SSD llenos, SSD sin montar, respaldo atrasado y reinicios del Pi (indica si lo causó el watchdog). Solo vigila lo que está instalado: el DNS requiere Pi-hole y `dig`, y el respaldo atrasado requiere `pi-backup.timer`. La hora de arranque se corrige cuando ya hay internet, porque el Pi no tiene reloj propio. Si un aviso no se pudo entregar (por ejemplo sin internet), lo envía cuando vuelve la conexión.
 
 Configuración en `/etc/pi-alert.env` (plantilla `pi-alert.env.example`, permisos 600). El instalador genera un tema aleatorio; **el tema actúa como contraseña**, así que no lo publiques. Instala la app ntfy en el celular y suscríbete a ese tema. Para un servidor propio, cambia `NTFY_URL` (y `NTFY_TOKEN` si tiene autenticación).
 
