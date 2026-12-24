@@ -140,7 +140,7 @@ To go back: delete `/etc/systemd/system.conf.d/watchdog.conf`, run `systemctl da
 
 ## Persistent journal
 
-`--journal` stores the systemd journal in `/var/lib/journal-disk` and bind-mounts it over `/var/log/journal` (a line with `bind,nofail,x-systemd.mkdir` in `/etc/fstab`; if the mount fails the Pi still boots, with the journal in RAM). Configuration in `/etc/systemd/journald.conf.d/50-persistente.conf`: 40 MB maximum, flushed to the SD card every 5 min (errors immediately) to limit wear. It takes effect on the next reboot; afterwards `journalctl --list-boots` shows previous boots and `journalctl -b -1 -p warning` shows the warnings of the last one. A sudden power loss or a hardware reset loses the last minutes that were not flushed.
+`--journal` stores the systemd journal in `/var/lib/journal-disk` and leaves `/var/log/journal` as a symlink to it (created on every boot by `journal-disk-link.service`, before the journal is flushed). A mount is not used: DietPi's hourly log clearing empties every file under `/var/log`, mounted ones included, but it does not follow symlinks. Configuration in `/etc/systemd/journald.conf.d/50-persistente.conf`: 40 MB maximum, flushed to the SD card every 5 min (errors immediately) to limit wear. It takes effect on the next reboot; afterwards `journalctl --list-boots` shows previous boots and `journalctl -b -1 -p warning` shows the warnings of the last one. A sudden power loss or a hardware reset loses the last minutes that were not flushed.
 
 ## Tests
 

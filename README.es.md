@@ -139,7 +139,7 @@ Para volver atrás: borrar `/etc/systemd/system.conf.d/watchdog.conf`, `systemct
 
 ## Journal persistente
 
-`--journal` guarda el journal de systemd en `/var/lib/journal-disk` y lo monta sobre `/var/log/journal` (línea con `bind,nofail,x-systemd.mkdir` en `/etc/fstab`; si el montaje fallara el Pi arranca igual, con el journal en RAM). Configuración en `/etc/systemd/journald.conf.d/50-persistente.conf`: máximo 40 MB, volcado a la SD cada 5 min (los errores, al instante) para no desgastarla. Se activa en el siguiente reinicio; después, `journalctl --list-boots` muestra los arranques anteriores y `journalctl -b -1 -p warning` los avisos del último. Un corte brusco de luz o un reinicio por hardware pierden los últimos minutos sin volcar.
+`--journal` guarda el journal de systemd en `/var/lib/journal-disk` y deja `/var/log/journal` como enlace simbólico a esa carpeta (lo crea en cada arranque `journal-disk-link.service`, antes de volcar el journal). No se usa un montaje: la limpieza de logs de DietPi vacía cada hora todos los archivos bajo `/var/log`, también los montados, pero no sigue enlaces. Configuración en `/etc/systemd/journald.conf.d/50-persistente.conf`: máximo 40 MB, volcado a la SD cada 5 min (los errores, al instante) para no desgastarla. Se activa en el siguiente reinicio; después, `journalctl --list-boots` muestra los arranques anteriores y `journalctl -b -1 -p warning` los avisos del último. Un corte brusco de luz o un reinicio por hardware pierden los últimos minutos sin volcar.
 
 ## Pruebas
 

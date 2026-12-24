@@ -99,13 +99,16 @@ fi
 
 if [ "$JOURNAL" -eq 1 ]; then
     echo "== $(tx "Journal persistente" "Persistent journal")"
-    # /var/log is tmpfs on DietPi: the journal lives in /var/lib/journal-disk, mounted over it.
+    # /var/log is tmpfs on DietPi: the journal lives in /var/lib/journal-disk and /var/log/journal is
+    # a symlink to it. Not a bind mount: DietPi's hourly log clearing empties every file under
+    # /var/log, mounts included, but it does not follow symlinks.
     mkdir -p /var/lib/journal-disk /etc/systemd/journald.conf.d
     install -m 644 systemd/journald-persistente.conf /etc/systemd/journald.conf.d/50-persistente.conf
-    # nofail: if the mount failed, the Pi still boots (with the journal in RAM as before)
-    grep -q ' /var/log/journal ' /etc/fstab || \
-        echo '/var/lib/journal-disk /var/log/journal none bind,nofail,x-systemd.mkdir 0 0' >> /etc/fstab
+    install -m 644 systemd/journal-disk-link.service /etc/systemd/system/journal-disk-link.service
+    # Earlier versions used a bind mount: remove it
+    sed -i '\# /var/log/journal #d' /etc/fstab
     systemctl daemon-reload
+    systemctl enable journal-disk-link.service
     echo "   $(tx "Se activa en el próximo reinicio (journalctl --list-boots mostrará los arranques anteriores)." "Active after the next reboot (journalctl --list-boots will show previous boots).")"
 fi
 

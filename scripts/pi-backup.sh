@@ -46,6 +46,7 @@ CANDIDATES=(
     /etc/systemd/system/pi-backup.service
     /etc/systemd/system/pi-backup.timer
     /etc/systemd/system/pi-bootlog.service
+    /etc/systemd/system/journal-disk-link.service
     /etc/systemd/system.conf.d
     /etc/watchdog.conf
     /etc/rc.local
