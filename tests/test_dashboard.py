@@ -217,8 +217,19 @@ class Weather(unittest.TestCase):
 class Storage(unittest.TestCase):
     def test_unmounted_ssd_is_not_reported_as_the_sd_card(self):
         with mock.patch.object(d.os.path, "ismount", return_value=False):
-            d.fetch_hw()
+            d.fetch_disk()
         self.assertFalse(d.ssd_mounted)
+
+    def test_missing_disk_behind_automount_is_not_mounted(self):
+        with mock.patch.object(d.os.path, "ismount", return_value=True), \
+             mock.patch.object(d.os, "statvfs", create=True, side_effect=OSError(19, "No such device")):
+            d.fetch_disk()
+        self.assertFalse(d.ssd_mounted)
+
+    def test_main_loop_stats_never_touch_the_ssd(self):
+        with mock.patch.object(d.os.path, "ismount") as ismount:
+            d.fetch_hw()
+        ismount.assert_not_called()
 
 
 class Misc(unittest.TestCase):

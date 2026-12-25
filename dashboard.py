@@ -846,6 +846,7 @@ last_update_hw     = 0.0
 last_update_reboots = 0.0
 last_update_services = 0.0
 last_update_health = 0.0
+last_update_disk   = 0.0
 last_page_change   = 0.0
 
 current_page = 0
@@ -1125,7 +1126,6 @@ def fetch_services():
 
 def fetch_hw():
     global hw_temp, hw_ram_used_mib, hw_ram_tot_mib, hw_uptime_s
-    global ssd_used_gb, ssd_tot_gb, ssd_mounted
     global last_temp_sample
 
     try:
@@ -1149,6 +1149,11 @@ def fetch_hw():
     except Exception as e:
         log_error(f"hw_uptime: {e}")
 
+
+def fetch_disk():
+    """SSD usage. Runs in a thread: with x-systemd.automount and the disk missing, any access
+    to /mnt/ssd blocks for over a minute, long enough for the watchdog to kill the dashboard."""
+    global ssd_used_gb, ssd_tot_gb, ssd_mounted
     try:
         if not os.path.ismount("/mnt/ssd"):     # an empty mount point would report the SD card
             raise OSError("not mounted")
@@ -1668,7 +1673,7 @@ def _tick(fb):
     global current_page, last_page_change
     global last_update_red, last_update_clima, last_update_pihole
     global last_pihole_auth, last_update_hw, last_update_reboots, last_update_services
-    global last_update_health
+    global last_update_health, last_update_disk
     global night_enabled, wake_until, last_update_top
     global _last_drawn_second, _last_anim_frame, _last_watchdog
     now_t = time.time()
@@ -1694,6 +1699,10 @@ def _tick(fb):
     if now_t - last_update_hw >= 5:
         fetch_hw()
         last_update_hw = now_t
+
+    if now_t - last_update_disk >= 30:
+        run_async("fetch-disk", fetch_disk)
+        last_update_disk = now_t
 
     if now_t - last_update_services >= 30:
         run_async("fetch-services", fetch_services)
@@ -1774,7 +1783,7 @@ def main():
     global last_update_red, last_update_clima, last_update_pihole
     global last_pihole_auth, last_update_hw, last_update_reboots
     global night_enabled, wake_until, last_update_top, last_update_services
-    global last_update_health
+    global last_update_health, last_update_disk
 
     _load_state()
     fb = FBRenderer()
@@ -1805,7 +1814,10 @@ def main():
     fetch_reboots_24h()
     last_update_reboots = time.time()
 
-    fetch_health()
+    # These two read the SSD: in threads so a missing disk cannot block the start
+    run_async("fetch-disk", fetch_disk)
+    last_update_disk = time.time()
+    run_async("fetch-health", fetch_health)
     last_update_health = time.time()
 
     last_page_change  = time.time()

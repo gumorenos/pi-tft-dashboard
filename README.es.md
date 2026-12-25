@@ -135,7 +135,7 @@ Para volver atrás: borrar `/etc/systemd/system.conf.d/watchdog.conf`, `systemct
 
 `scripts/pi-bootlog.sh` (servicio `pi-bootlog`) añade una línea por arranque a `/var/lib/dashboard/boots.log`: fecha, `wdt=` (distinto de 0 si el último reinicio lo provocó el watchdog) y `throttled=` (subvoltaje o límite térmico). El dashboard usa este archivo para "REINICIOS 24H".
 
-`pi-monitor.sh` añade además `/var/lib/dashboard/health.log`: una línea cuando cambia la subtensión o alguno de los avisos "desde el arranque" de `vcgencmd get_throttled` (con la temperatura), y avisa por ntfy una vez por arranque si hubo subtensión (bits 0/16). La limitación de frecuencia por temperatura (bits 1/17) es normal en una 3B+ a ~60 °C y no avisa.
+`pi-monitor.sh` añade además `/var/lib/dashboard/health.log`: una línea cuando cambia la subtensión o alguno de los avisos "desde el arranque" de `vcgencmd get_throttled` (con la temperatura), y avisa por ntfy una vez por arranque si hubo subtensión (bits 0/16). La limitación de frecuencia por temperatura (bits 1/17) es normal en una 3B+ a ~60 °C y no avisa. También avisa si el dashboard entra en bucle (3 o más reinicios automáticos en 10 min): como systemd lo relanza, casi siempre figura como activo.
 
 ## Journal persistente
 

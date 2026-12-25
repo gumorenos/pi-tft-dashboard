@@ -111,6 +111,18 @@ for s in pihole-FTL unbound tailscaled syncthing dashboard; do
     check "svc-$s" "$ok" "$(tx "Servicio caído" "Service down"): $s" "$(tx "El servicio $s no está activo (el script de resiliencia intenta reiniciarlo)." "Service $s is not active (the resilience script tries to restart it).")"
 done
 
+# A dashboard that hangs and is killed by its watchdog looks "active" most of the time, so the
+# restarts are counted too: 3 or more automatic restarts within 10 minutes is a loop.
+if installed dashboard; then
+    now=$(date +%s); hist="$STATE/dashboard.restarts"
+    n=$(systemctl show dashboard -p NRestarts --value 2>/dev/null)
+    echo "$now ${n:-0}" >> "$hist"
+    awk -v min=$((now - 600)) '$1 >= min' "$hist" > "$hist.tmp" && mv -f "$hist.tmp" "$hist"
+    first=$(head -n1 "$hist" | cut -d' ' -f2)
+    ok=1; [ $(( ${n:-0} - ${first:-0} )) -ge 3 ] && ok=0
+    check loop-dashboard "$ok" "$(tx "Dashboard reiniciándose en bucle" "Dashboard in a restart loop")" "$(tx "El dashboard se reinició 3 o más veces en 10 min. Ver: journalctl -u dashboard" "The dashboard restarted 3 or more times in 10 min. See: journalctl -u dashboard")"
+fi
+
 # --- Hardware ----------------------------------------------------------------
 t=$(( $(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo 0) / 1000 ))
 ok=1; [ "$t" -ge "$TEMP_MAX" ] && ok=0
@@ -138,7 +150,13 @@ ok=1; [ "${pct:-0}" -ge "$DISK_MAX" ] && ok=0
 check disk-root "$ok" "$(tx "Tarjeta SD casi llena" "SD card almost full")" "$(tx "La partición raíz está al ${pct}%." "The root partition is at ${pct}%.")"
 
 backups=0; systemctl is-enabled --quiet pi-backup.timer 2>/dev/null && backups=1
-if mountpoint -q /mnt/ssd; then
+# With x-systemd.automount, `mountpoint` says yes even with the disk missing, and then df hangs
+# until the service timeout kills the run. So: try to mount it (with a limit) and require a real
+# filesystem, not just the automount one.
+ssd_mounted() {
+    timeout 10 ls /mnt/ssd/ >/dev/null 2>&1 && awk '$2 == "/mnt/ssd" && $3 != "autofs" { f = 1 } END { exit !f }' /proc/mounts
+}
+if ssd_mounted; then
     pct=$(df --output=pcent /mnt/ssd | tail -1 | tr -dc '0-9')
     ok=1; [ "${pct:-0}" -ge "$DISK_MAX" ] && ok=0
     check disk-ssd "$ok" "$(tx "SSD casi lleno" "SSD almost full")" "$(tx "El SSD está al ${pct}%." "The SSD is at ${pct}%.")"

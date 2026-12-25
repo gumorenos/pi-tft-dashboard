@@ -136,7 +136,7 @@ To go back: delete `/etc/systemd/system.conf.d/watchdog.conf`, run `systemctl da
 
 `scripts/pi-bootlog.sh` (service `pi-bootlog`) appends one line per boot to `/var/lib/dashboard/boots.log`: date, `wdt=` (non-zero if the last reboot was caused by the watchdog) and `throttled=` (undervoltage or thermal limit). The dashboard uses this file for the "REBOOTS 24H" counter.
 
-`pi-monitor.sh` also writes `/var/lib/dashboard/health.log`: one line when undervoltage or one of the "since boot" flags of `vcgencmd get_throttled` changes (with the temperature), and sends one ntfy alert per boot if undervoltage was detected (bits 0/16). Frequency capping due to temperature (bits 1/17) is normal on a 3B+ at ~60 °C and does not alert.
+`pi-monitor.sh` also writes `/var/lib/dashboard/health.log`: one line when undervoltage or one of the "since boot" flags of `vcgencmd get_throttled` changes (with the temperature), and sends one ntfy alert per boot if undervoltage was detected (bits 0/16). Frequency capping due to temperature (bits 1/17) is normal on a 3B+ at ~60 °C and does not alert. It also alerts when the dashboard is in a restart loop (3 or more automatic restarts in 10 min): since systemd brings it back, it looks active most of the time.
 
 ## Persistent journal
 
