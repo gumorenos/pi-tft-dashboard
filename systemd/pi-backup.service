@@ -1,6 +1,6 @@
 [Unit]
 Description=Pi configuration backup
-RequiresMountsFor=/mnt/ssd
+# No RequiresMountsFor=/mnt/ssd: without the SSD the script must still run (it falls back to the SD)
 
 [Service]
 Type=oneshot
