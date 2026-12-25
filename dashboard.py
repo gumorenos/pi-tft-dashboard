@@ -316,6 +316,7 @@ NIGHT_WAKE_SECONDS = 30                                         # temporary wake
 STATE_FILE         = "/var/lib/dashboard/state.json"
 BOOTS_LOG          = "/var/lib/dashboard/boots.log"
 BACKUP_DIR         = os.environ.get("BACKUP_DIR", "/mnt/ssd/backups")
+BACKUP_SD_DIR      = os.environ.get("BACKUP_SD_DIR", "/var/lib/pi-backup")
 
 FB_W    = 480
 FB_H    = 320
@@ -1211,15 +1212,25 @@ def fetch_health():
         hw_throttled = int(r.stdout.strip().split("=")[1], 16)
     except Exception:
         hw_throttled = None
+    # Newest copy and newest log among the SSD and the SD card (used while the SSD is missing)
+    names, logs = [], []
+    for root in (BACKUP_DIR, BACKUP_SD_DIR):
+        try:
+            names += os.listdir(root)
+            log = os.path.join(root, "backup.log")
+            logs.append((os.path.getmtime(log), log))
+        except OSError:
+            pass
     try:
-        names = os.listdir(BACKUP_DIR)
         now = datetime.datetime.now(TZ) if TZ else datetime.datetime.now()
         backup_age_h = backup_age_hours(names, now)
-        with open(os.path.join(BACKUP_DIR, "backup.log"), "rb") as f:
-            f.seek(0, os.SEEK_END)
-            f.seek(max(0, f.tell() - 400))
-            last = f.read().decode(errors="replace").strip().splitlines()[-1:]
-        backup_failed = bool(last) and "ERROR" in last[0]
+        backup_failed = False
+        if logs:
+            with open(max(logs)[1], "rb") as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell() - 400))
+                last = f.read().decode(errors="replace").strip().splitlines()[-1:]
+            backup_failed = bool(last) and "ERROR" in last[0]
     except Exception:
         backup_age_h, backup_failed = None, False
 

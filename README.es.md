@@ -117,6 +117,8 @@ Guía completa de descifrado y restauración: [docs/RESTAURAR.md](docs/RESTAURAR
 
 Si un respaldo falla, su carpeta se renombra a `*.failed` (no cuenta como respaldo y no se sube; se conservan las 3 últimas), la pantalla muestra "RESPALDO: error" y llega un aviso por ntfy si está configurado.
 
+Si el SSD no está disponible, el respaldo se guarda en la SD (`/var/lib/pi-backup`), se sube igual a GitHub y avisa por ntfy. Cuando el SSD vuelve, el monitor mueve esas copias a `/mnt/ssd/backups`.
+
 Conserva las últimas 14 copias locales y registra el resultado en `/mnt/ssd/backups/backup.log`. Los respaldos contienen secretos (permisos 700/600). El SSD está en el mismo equipo: para protegerte de un fallo del Pi conviene copiar esa carpeta a otro equipo.
 
 Ejecutar a mano: `sudo /usr/local/bin/pi-backup.sh`. Ver el siguiente: `systemctl list-timers pi-backup.timer`.

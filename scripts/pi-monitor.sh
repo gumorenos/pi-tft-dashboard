@@ -156,18 +156,27 @@ backups=0; systemctl is-enabled --quiet pi-backup.timer 2>/dev/null && backups=1
 ssd_mounted() {
     timeout 10 ls /mnt/ssd/ >/dev/null 2>&1 && awk '$2 == "/mnt/ssd" && $3 != "autofs" { f = 1 } END { exit !f }' /proc/mounts
 }
+SD_BACKUPS=/var/lib/pi-backup     # pi-backup.sh writes here while the SSD is not available
+dated() { find "$@" -mindepth 1 -maxdepth 1 -type d -name '20??????-??????' 2>/dev/null; }
+ssd_ok=0
 if ssd_mounted; then
+    ssd_ok=1
+    [ -n "$(dated "$SD_BACKUPS")" ] && timeout 30 /usr/local/bin/pi-backup.sh --move
     pct=$(df --output=pcent /mnt/ssd | tail -1 | tr -dc '0-9')
     ok=1; [ "${pct:-0}" -ge "$DISK_MAX" ] && ok=0
     check disk-ssd "$ok" "$(tx "SSD casi lleno" "SSD almost full")" "$(tx "El SSD está al ${pct}%." "The SSD is at ${pct}%.")"
-    if [ "$backups" = 1 ]; then
-        ok=0; find /mnt/ssd/backups -mindepth 1 -maxdepth 1 -type d -name '20??????-??????' -mmin -3000 2>/dev/null | grep -q . && ok=1
-        # a backup is only required if the Pi has been up for more than 2 days or one already exists
-        [ "$ok" = 0 ] && ! find /mnt/ssd/backups -mindepth 1 -maxdepth 1 -type d -name '20??????-??????' 2>/dev/null | grep -q . && [ "$(cut -d. -f1 /proc/uptime)" -lt 172800 ] && ok=1
-        check backup "$ok" "$(tx "Respaldo atrasado" "Backup overdue")" "$(tx "No hay un respaldo de las últimas 50 horas en /mnt/ssd/backups." "There is no backup from the last 50 hours in /mnt/ssd/backups.")"
-    fi
 elif [ "$backups" = 1 ] || grep -qs "[[:space:]]/mnt/ssd[[:space:]]" /etc/fstab; then
     check disk-ssd 0 "$(tx "SSD no montado" "SSD not mounted")" "$(tx "/mnt/ssd no está montado." "/mnt/ssd is not mounted.")"
+fi
+
+if [ "$backups" = 1 ]; then
+    roots=("$SD_BACKUPS"); [ "$ssd_ok" = 1 ] && roots+=(/mnt/ssd/backups)
+    ok=0; [ -n "$(find "${roots[@]}" -mindepth 1 -maxdepth 1 -type d -name '20??????-??????' -mmin -3000 2>/dev/null)" ] && ok=1
+    # With no copy to look at: only required with the SSD present and after 2 days of uptime
+    if [ "$ok" = 0 ] && [ -z "$(dated "${roots[@]}")" ]; then
+        { [ "$ssd_ok" = 0 ] || [ "$(cut -d. -f1 /proc/uptime)" -lt 172800 ]; } && ok=1
+    fi
+    check backup "$ok" "$(tx "Respaldo atrasado" "Backup overdue")" "$(tx "No hay un respaldo de las últimas 50 horas." "There is no backup from the last 50 hours.")"
 fi
 
 # --- Reboot detected ---------------------------------------------------------

@@ -118,6 +118,8 @@ Full decryption and restore guide: [docs/RESTORE.md](docs/RESTORE.md).
 
 If a backup fails, its folder is renamed to `*.failed` (it does not count as a backup and is not uploaded; the last 3 are kept), the screen shows "BACKUP: error" and an ntfy alert is sent if configured.
 
+If the SSD is not available, the backup is written to the SD card (`/var/lib/pi-backup`), still pushed to GitHub, and reported via ntfy. When the SSD is back, the monitor moves those copies to `/mnt/ssd/backups`.
+
 The last 14 local copies are kept and the result is logged to `/mnt/ssd/backups/backup.log`. Backups contain secrets (permissions 700/600). The SSD is in the same machine: to protect against a Pi failure, copy that folder to another computer.
 
 Run by hand: `sudo /usr/local/bin/pi-backup.sh`. See the next run: `systemctl list-timers pi-backup.timer`.
