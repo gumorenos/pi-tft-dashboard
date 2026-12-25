@@ -13,8 +13,15 @@ LOG="$DEST_ROOT/backup.log"          # on the SSD: /var/log is tmpfs and is lost
 STAMP="$(date +%Y%m%d-%H%M%S)"
 DIR="$DEST_ROOT/$STAMP"
 
-if ! mountpoint -q /mnt/ssd; then
+# With x-systemd.automount, `mountpoint` says yes even with the disk missing: try to mount it and
+# require a real filesystem. backup.log lives on the SSD, so the failure is reported by ntfy.
+ssd_mounted() {
+    timeout 10 ls /mnt/ssd/ >/dev/null 2>&1 && awk '$2 == "/mnt/ssd" && $3 != "autofs" { f = 1 } END { exit !f }' /proc/mounts
+}
+if ! ssd_mounted; then
     echo "$(date '+%F %T') ERROR: $(tx "el SSD no está montado, se cancela" "the SSD is not mounted, aborting")" >&2
+    [ -x /usr/local/bin/pi-notify.sh ] && /usr/local/bin/pi-notify.sh "⚠️ $(tx "Falló el respaldo" "Backup failed")" \
+        "$(tx "El SSD no está montado: hoy no hay respaldo." "The SSD is not mounted: no backup today.")" high warning
     exit 1
 fi
 
