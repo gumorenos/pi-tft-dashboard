@@ -52,7 +52,11 @@ if PET not in ("beagle", "shepherd", "tabby", "white-cat", "none"):
 
 STRINGS = {
     "es": {
-        "btn_pihole": "MANTENER: Reiniciar Pi-hole",
+        "btn_pihole": "Reiniciar Pi-hole",
+        "btn_eject": "Expulsar SSD", "btn_mount": "Montar SSD",
+        "ssd_working": "Espera...", "ssd_ejected": "SSD expulsado: puedes desconectarlo",
+        "ssd_busy": "No se pudo: SSD en uso", "ssd_mounted": "SSD montado ✓",
+        "ssd_missing": "No se encontró el SSD",
         "btn_reboot": "MANTENER: Reiniciar Raspberry Pi",
         "graph_wait": "juntando muestras",
         "age_none": "sin actualizar", "age_lt1": "hace <1 min",
@@ -76,7 +80,11 @@ STRINGS = {
         "ph_restarted": "Pi-hole reiniciado ✓", "ph_err": "Error reiniciando Pi-hole",
     },
     "en": {
-        "btn_pihole": "HOLD: Restart Pi-hole",
+        "btn_pihole": "Restart Pi-hole",
+        "btn_eject": "Eject SSD", "btn_mount": "Mount SSD",
+        "ssd_working": "Wait...", "ssd_ejected": "SSD ejected: safe to unplug",
+        "ssd_busy": "Failed: SSD in use", "ssd_mounted": "SSD mounted ✓",
+        "ssd_missing": "SSD not found",
         "btn_reboot": "HOLD: Reboot Raspberry Pi",
         "graph_wait": "collecting samples",
         "age_none": "not updated", "age_lt1": "<1 min ago",
@@ -173,10 +181,12 @@ TOUCH_PRESS = {
 
 ACTION_LOG_FILE = "/var/log/dashboard-actions.log"
 PIHOLE_BUTTON = {"id": "pihole", "label": tr("btn_pihole"),
-                 "rect": (20, 224, 440, 30), "hold": 3}
+                 "rect": (20, 224, 215, 30), "hold": 3}
+SSD_BUTTON    = {"id": "ssd", "label": tr("btn_eject"),        # label follows the disk state
+                 "rect": (245, 224, 215, 30), "hold": 3}
 REBOOT_BUTTON = {"id": "reboot", "label": tr("btn_reboot"),
                  "rect": (20, 259, 440, 30), "hold": 5}
-ACTION_BUTTONS = [PIHOLE_BUTTON, REBOOT_BUTTON]
+ACTION_BUTTONS = [PIHOLE_BUTTON, SSD_BUTTON, REBOOT_BUTTON]
 
 active_action = None
 active_action_started = 0.0
@@ -1345,6 +1355,50 @@ def _run_pihole_restart():
     action_message_until = time.time() + 3
 
 
+def _ssd_real_mount() -> bool:
+    """True if a real filesystem (not just the automount) is on /mnt/ssd. Does not touch the disk."""
+    try:
+        with open("/proc/mounts") as f:
+            return any(p[1] == "/mnt/ssd" and p[2] != "autofs" for p in (l.split() for l in f))
+    except OSError:
+        return False
+
+
+def _toggle_ssd(eject: bool):
+    """Ejects or mounts the SSD. Runs in a thread: both can take many seconds."""
+    global action_message, action_message_until, ssd_mounted, last_update_disk
+    action = "ssd eject" if eject else "ssd mount"
+    _action_log(action, "requested")
+    action_message, action_message_until = tr("ssd_working"), time.time() + 60
+    units = ["mnt-ssd.automount", "mnt-ssd.mount"]
+    try:
+        if eject:
+            # The automount is stopped too, so that nothing mounts the disk again
+            subprocess.run(["sync"], timeout=30)
+            subprocess.run(["systemctl", "stop", *units], timeout=30)
+            done = not _ssd_real_mount()
+            if not done:
+                subprocess.run(["systemctl", "start", units[0]], timeout=15)
+            message = "ssd_ejected" if done else "ssd_busy"
+        else:
+            subprocess.run(["systemctl", "reset-failed", *units], timeout=15)
+            subprocess.run(["systemctl", "start", units[0]], timeout=15)
+            try:
+                subprocess.run(["ls", "/mnt/ssd/"], capture_output=True, timeout=20)   # triggers the mount
+            except subprocess.TimeoutExpired:
+                pass
+            done = _ssd_real_mount()
+            message = "ssd_mounted" if done else "ssd_missing"
+        ssd_mounted = _ssd_real_mount()
+        _action_log(action, "ok" if done else "failed")
+    except Exception as e:
+        _action_log(action, f"error: {e}")
+        log_error(f"{action}: {e}")
+        message = "ssd_busy" if eject else "ssd_missing"
+    action_message, action_message_until = tr(message), time.time() + 8
+    last_update_disk = 0.0   # refresh the figures
+
+
 def _handle_action_touch(now_t: float) -> bool:
     global active_action, active_action_started, pending_reboot_at
 
@@ -1367,6 +1421,9 @@ def _handle_action_touch(now_t: float) -> bool:
         active_action = None
         if completed["id"] == "pihole":
             _run_pihole_restart()
+        elif completed["id"] == "ssd":
+            eject = ssd_mounted
+            run_async("ssd-action", lambda: _toggle_ssd(eject))
         elif completed["id"] == "reboot":
             _action_log("raspberry reboot", "requested")
             pending_reboot_at = time.time() + 3
@@ -1558,6 +1615,7 @@ def render_page2(fb: FBRenderer):
         remaining = max(0, int(active_action["hold"] - held_for) + 1)
         _text_center(fb, 205, f"{remaining}...", FONT_BAR, AMARILLO)
 
+    SSD_BUTTON["label"] = tr("btn_eject" if ssd_mounted else "btn_mount")
     for button in ACTION_BUTTONS:
         progress = 0.0
         is_active = active_id == button["id"]

@@ -119,6 +119,8 @@ Si un respaldo falla, su carpeta se renombra a `*.failed` (no cuenta como respal
 
 Si el SSD no está disponible, el respaldo se guarda en la SD (`/var/lib/pi-backup`), se sube igual a GitHub y avisa por ntfy. Cuando el SSD vuelve, el monitor mueve esas copias a `/mnt/ssd/backups`.
 
+El botón **Expulsar / Montar SSD** de la página 2 (mantener 3 s) desmonta el disco antes de desconectarlo, o lo vuelve a montar.
+
 Conserva las últimas 14 copias locales y registra el resultado en `/mnt/ssd/backups/backup.log`. Los respaldos contienen secretos (permisos 700/600). El SSD está en el mismo equipo: para protegerte de un fallo del Pi conviene copiar esa carpeta a otro equipo.
 
 Ejecutar a mano: `sudo /usr/local/bin/pi-backup.sh`. Ver el siguiente: `systemctl list-timers pi-backup.timer`.

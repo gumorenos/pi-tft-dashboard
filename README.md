@@ -120,6 +120,8 @@ If a backup fails, its folder is renamed to `*.failed` (it does not count as a b
 
 If the SSD is not available, the backup is written to the SD card (`/var/lib/pi-backup`), still pushed to GitHub, and reported via ntfy. When the SSD is back, the monitor moves those copies to `/mnt/ssd/backups`.
 
+The **Eject / Mount SSD** button on page 2 (hold 3 s) unmounts the disk before unplugging it, or mounts it again.
+
 The last 14 local copies are kept and the result is logged to `/mnt/ssd/backups/backup.log`. Backups contain secrets (permissions 700/600). The SSD is in the same machine: to protect against a Pi failure, copy that folder to another computer.
 
 Run by hand: `sudo /usr/local/bin/pi-backup.sh`. See the next run: `systemctl list-timers pi-backup.timer`.

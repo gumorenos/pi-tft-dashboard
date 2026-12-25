@@ -232,6 +232,28 @@ class Storage(unittest.TestCase):
         ismount.assert_not_called()
 
 
+class SsdButton(unittest.TestCase):
+    def run_toggle(self, eject, mounted_after):
+        with mock.patch.object(d.subprocess, "run") as run, mock.patch.object(d, "_action_log"), \
+             mock.patch.object(d, "_ssd_real_mount", return_value=mounted_after):
+            d._toggle_ssd(eject)
+        return [c.args[0] for c in run.call_args_list]
+
+    def test_eject_stops_automount_and_mount(self):
+        calls = self.run_toggle(True, False)
+        self.assertIn(["systemctl", "stop", "mnt-ssd.automount", "mnt-ssd.mount"], calls)
+        self.assertEqual(d.action_message, d.tr("ssd_ejected"))
+
+    def test_busy_disk_restores_the_automount(self):
+        calls = self.run_toggle(True, True)
+        self.assertIn(["systemctl", "start", "mnt-ssd.automount"], calls)
+        self.assertEqual(d.action_message, d.tr("ssd_busy"))
+
+    def test_mount_without_disk_reports_it(self):
+        self.run_toggle(False, False)
+        self.assertEqual(d.action_message, d.tr("ssd_missing"))
+
+
 class Misc(unittest.TestCase):
     def test_age_text(self):
         now = time.time()
