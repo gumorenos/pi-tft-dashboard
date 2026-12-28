@@ -87,6 +87,8 @@ CANDIDATES=(
     /etc/systemd/system/pi-backup.timer
     /etc/systemd/system/pi-bootlog.service
     /etc/systemd/system/journal-disk-link.service
+    /etc/systemd/system/otterwiki.service
+    /etc/lighttpd/conf-enabled/50-wiki.conf
     /etc/systemd/system.conf.d
     /etc/watchdog.conf
     /etc/rc.local
@@ -111,6 +113,21 @@ REL=()
 for f in "${CANDIDATES[@]}"; do [ -e "$f" ] && REL+=("${f#/}"); done
 if ! tar -czf "$DIR/config.tar.gz" -C / "${REL[@]}" 2>>"$LOG"; then
     log "ERROR: $(tx "tar de configuración falló" "configuration tar failed")"; FAIL=1
+fi
+
+# Otterwiki, if installed with its data in /var/lib/otterwiki: pages and settings, plus a consistent
+# copy of the database (users) taken through SQLite's backup API
+WIKI="${BACKUP_WIKI_DIR:-/var/lib/otterwiki}"
+if [ -d "$WIKI" ]; then
+    if ! tar -czf "$DIR/wiki.tar.gz" -C "$WIKI" --exclude=./otterwiki.sqlite --exclude=./.gunicorn . 2>>"$LOG"; then
+        log "ERROR: $(tx "tar de la wiki falló" "wiki tar failed")"; FAIL=1
+    fi
+    if [ -f "$WIKI/otterwiki.sqlite" ] && ! python3 -c 'import sqlite3, sys
+src = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True)
+dst = sqlite3.connect(sys.argv[2])
+src.backup(dst)' "$WIKI/otterwiki.sqlite" "$DIR/wiki.sqlite" 2>>"$LOG"; then
+        log "ERROR: $(tx "copia de la base de la wiki falló" "wiki database copy failed")"; FAIL=1
+    fi
 fi
 
 crontab -l > "$DIR/root.crontab" 2>/dev/null
